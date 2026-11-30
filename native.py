@@ -18,6 +18,8 @@ PLUGINS={s:b.HOME_DIR/f'.ladspa/liboab_native_03_{s}.so' for s in ['dynamics','v
 PLUGINS.update({s:b.HOME_DIR/f'.ladspa/liboab_native_06_{s}.so' for s in ['clean','music']})
 MARKER='# Managed by Open Audio Bridge native'
 ACP_PATHS=Path(os.environ.get('XDG_CONFIG_HOME',str(b.HOME_DIR/'.config')))/'alsa-card-profile/mixer/paths'
+ACP_STOCK_PATHS=Path('/usr/share/alsa-card-profile/mixer/paths')
+MIXER_REVISION=2
 
 def settings():return b.read(b.SETTINGS,{})
 def sync_startup():
@@ -204,42 +206,121 @@ def validate_mixers(config):
   if not profile.is_file() or not profile.resolve().is_relative_to((b.APP/'mixer').resolve()):raise b.BridgeError('Perfil de áudio preparado ausente ou fora da instalação; operação cancelada: '+str(profile))
 
 
+def pending_mixers(config,items):
+ """Include old managed cards, even though their software-volume flag is set."""
+ known=config.get('mixer_cards',{})
+ stale=any(item.get('revision')!=MIXER_REVISION for item in known.values())
+ pending=[]
+ for sink in candidates(items):
+  if not sink['name'].startswith('alsa_output.'):continue
+  name=sink.get('properties',{}).get('device.name');managed=known.get(name)
+  if 'HW_VOLUME_CTRL' in sink.get('flags',[]) or (managed is not None and managed.get('revision')!=MIXER_REVISION) or (not name and stale):
+   pending.append(sink['name'])
+ return tuple(sorted(pending))
+
+
 def prepare_mixers():
- """Replace only playback mixer paths; microphones keep their original profiles."""
+ """Prepare or migrate playback mixer paths using the live hardware's raw steps."""
  import native_mixer
  config=settings();previous=json.loads(json.dumps(config));rule_before=b.snapshot([RULE]);known=config.get('mixer_cards',{})
  validate_mixers(config)
+ if RULE.exists() and not RULE.read_text().startswith(MARKER):raise b.BridgeError('Regra nativa desconhecida foi preservada.')
  cards=json.loads(b.run(['pactl','-f','json','list','cards']).stdout)
- for sink in candidates(b.sinks()):
-  if 'HW_VOLUME_CTRL' not in sink.get('flags',[]):continue
+ seen=set();publish=[];changed_cards=set();items=candidates(b.sinks())
+ for sink in items:
   if not sink['name'].startswith('alsa_output.'):continue
+  if sink['name'] not in pending_mixers(config,[sink]):continue
   card=card_for_sink(sink,cards)
-  if not card:raise b.BridgeError('Não consegui identificar a placa de '+b.device_description(sink))
+  if not card:
+   if 'HW_VOLUME_CTRL' in sink.get('flags',[]):raise b.BridgeError('Não consegui identificar a placa de '+b.device_description(sink))
+   continue # A disappearing/non-local sink cannot be safely migrated yet.
   props=card['properties'];name=props.get('device.name')
   if not name:raise b.BridgeError('A placa não informa um identificador estável.')
-  if name in known:continue
-  profile_name=props.get('device.profile-set','default.conf')
-  profile=native_mixer.find_profile(profile_name)
-  folder=b.APP/'mixer'/hashlib.sha256(name.encode()).hexdigest()[:16]
-  prepared=native_mixer.prepare_profile(profile,folder,Path('/usr/share/alsa-card-profile/mixer/paths'))
-  publish_paths(prepared)
+  if name in seen:continue
+  seen.add(name);managed=known.get(name)
+  if managed is not None and managed.get('revision')==MIXER_REVISION:continue
+  if managed is None and 'HW_VOLUME_CTRL' not in sink.get('flags',[]):continue
+  # Probe, never write or guess a device's physical volume. If a card has
+  # temporarily disappeared, retain its working profile and retry on reconnect.
+  try:steps=native_mixer.reserved_playback_steps(str(props.get('api.alsa.card',props.get('alsa.card',''))))
+  except OSError as exc:
+   print('ALSA: '+str(exc),file=sys.stderr,flush=True);steps=None
+  if managed is not None and steps is None:continue
+  if managed is not None and not steps:
+   known[name]=dict(managed,revision=MIXER_REVISION);continue
+  # The card currently reports OUR profile, not its original ACP profile.
+  profile_name=managed['source'] if managed is not None else props.get('device.profile-set','default.conf')
+  try:profile=native_mixer.find_profile(profile_name)
+  except FileNotFoundError as exc:
+   if managed is None:raise
+   print('Perfil ALSA original indisponível; mantendo o perfil atual: '+str(exc),file=sys.stderr,flush=True);continue
+  if profile.is_relative_to((b.APP/'mixer').resolve()):raise b.BridgeError('Perfil ALSA original não identificado: '+str(profile))
+  # Use a fresh namespace for a migration; never overwrite the profile still
+  # referenced by running devices. Rollback can restore the old rule verbatim.
+  token=hashlib.sha256(name.encode()).hexdigest()[:16]
+  folder=b.APP/'mixer'/(token+f'-v{MIXER_REVISION}' if steps is not None else token)
+  applied=set()
+  try:prepared=native_mixer.prepare_profile(profile,folder,ACP_STOCK_PATHS,steps=steps,applied=applied)
+  except FileNotFoundError as exc:
+   if managed is None:raise
+   print('Caminho ALSA original indisponível; mantendo o perfil atual: '+str(exc),file=sys.stderr,flush=True);continue
+  if managed is not None and not applied:
+   known[name]=dict(managed,revision=MIXER_REVISION);continue
+  publish.append(prepared);changed_cards.add(name)
   known[name]={'profile':str(prepared),'source':str(profile)}
- config['mixer_cards']=known;b.save(b.SETTINGS,config)
+  if steps is not None:known[name]['revision']=MIXER_REVISION
+ config['mixer_cards']=known
  rules=[{'matches':[{'device.name':name}],'actions':{'update-props':{'device.profile-set':item['profile']}}} for name,item in known.items()]
  content=MARKER+'\nmonitor.alsa.rules = '+json.dumps(rules,indent=2)+'\n'
- if RULE.exists() and RULE.read_text()==content:return False
- if RULE.exists() and not RULE.read_text().startswith(MARKER):raise b.BridgeError('Regra nativa desconhecida foi preservada.')
+ if RULE.exists() and RULE.read_text()==content:
+  if config!=previous:b.save(b.SETTINGS,config)
+  return False
+ path_targets=[ACP_PATHS/filename for prepared in publish for filename in native_mixer.prepared_paths(prepared)]
+ if path_targets:
+  baseline=b.read(BASE,{})
+  if 'files' not in baseline:raise b.BridgeError('Registro de restauração ausente.')
+  for path in path_targets:
+   if str(path) not in baseline['files'] and (path.exists() or path.is_symlink()):raise b.BridgeError('Perfil de áudio desconhecido preservado: '+str(path))
+ paths_before=b.snapshot([BASE,*path_targets]) if path_targets else {}
  levels=level_snapshot()
- # Mute outputs before the profile switches their hardware controls to fixed 0 dB.
+ # Mute outputs during the transition and snapshot the routes and levels.
+ # The original rule and files remain recoverable if the new profile fails.
+ policy_changed=False
  try:
+  for prepared in publish:publish_paths(prepared)
   for name in levels:b.run(['pactl','set-sink-mute',name,'1'])
   b.atomic(RULE,content)
+  policy_changed=True;b.save(b.SETTINGS,config)
   restart_policy(levels)
+  # A rejected mixer profile must not silently remove a connected output.
+  # Physical unplugging during the restart is allowed; the next arrival
+  # will use the newly prepared profile as usual.
+  if changed_cards:
+   remaining={s['name'] for s in candidates(b.sinks())}
+   missing=[]
+   for sink in items:
+    if sink['name'] in remaining:continue
+    card=card_for_sink(sink,cards)
+    name=card.get('properties',{}).get('device.name') if card else None
+    if name in changed_cards:missing.append((sink['name'],name))
+   if missing:
+    connected={c.get('properties',{}).get('device.name') for c in json.loads(b.run(['pactl','-f','json','list','cards']).stdout)}
+    rejected=[name for name,card in missing if card in connected]
+    if rejected:raise b.BridgeError('O perfil de áudio não restaurou a saída: '+', '.join(rejected))
  except Exception:
-  b.restore(rule_before);b.save(b.SETTINGS,previous)
-  restart_policy(levels)
+  b.restore(paths_before);b.restore(rule_before);b.save(b.SETTINGS,previous)
+  if policy_changed:restart_policy(levels)
   raise
  finally:restore_levels(levels)
+ return True
+
+def prepare_mixers_daemon():
+ # UI commands and the installer hold this same exclusive lock. Do not race
+ # their configuration snapshots, and do not block the service's ready signal.
+ with (b.STATE/'native.lock').open('a') as lock:
+  try:b.fcntl.flock(lock,b.fcntl.LOCK_EX|b.fcntl.LOCK_NB)
+  except BlockingIOError:return False
+  prepare_mixers()
  return True
 
 def daemon():
@@ -247,22 +328,25 @@ def daemon():
  def stop(*_):
   nonlocal stopping;stopping=True
  signal.signal(signal.SIGTERM,stop);signal.signal(signal.SIGINT,stop)
- recover();owned={};last=None;last_owned=None;prepared=set(settings().get('mixer_cards',{}));levels=level_store();arrivals=native_volume.ArrivalTracker()
+ recover();owned={};last=None;last_owned=None;attempted=();retry_at=0;mixer_error='';levels=level_store();arrivals=native_volume.ArrivalTracker()
  try:
   while not stopping:
    config=settings();items=candidates(b.sinks())
-   hardware=[s for s in items if 'HW_VOLUME_CTRL' in s.get('flags',[])]
-   if hardware:
-    # New hardware gets an output-only mixer once; existing native cards are unchanged.
-    signature=tuple(sorted(s['name'] for s in hardware))
-    if signature not in prepared:
-     prepared.add(signature)
-     try:prepare_mixers();items=candidates(b.sinks())
-     except (b.BridgeError,ValueError,OSError) as e:
-      b.save(READY,{'ready':True,'pid':os.getpid(),'attached':sorted(owned),'error':str(e)})
+   signature=pending_mixers(config,items);deferred_mixer=False
+   if not signature:attempted=();mixer_error=''
+   elif signature!=attempted or time.monotonic()>=retry_at:
+    # Migrate already-prepared cards when they arrive, not only new devices
+    # exposing HW_VOLUME_CTRL. Retry transient probe failures with backoff.
+    try:
+     if prepare_mixers_daemon():
+      attempted=signature;retry_at=time.monotonic()+15
+      items=candidates(b.sinks());config=settings();mixer_error=''
+     else:deferred_mixer=True;mixer_error=''
+    except (b.BridgeError,ValueError,OSError) as e:
+     attempted=signature;retry_at=time.monotonic()+15;mixer_error=str(e)
    current=nodes();wanted=selected_names(config,items) if config.get('enabled') else set()
    arrivals.retain({(native_volume.device_key(s),serial(current[s['name']])) for s in items if s['name'] in wanted and s['name'] in current})
-   errors=[];pending=False;changed_ports=set()
+   errors=[mixer_error] if mixer_error else [];pending=False;changed_ports=set()
    for name,record in list(owned.items()):
     node=current.get(name);sink=next((s for s in items if s['name']==name),None)
     if not node or serial(node)!=record['serial']:owned.pop(name,None)
@@ -290,6 +374,9 @@ def daemon():
    for sink in items:
     name=sink['name'];node=current.get(name)
     if name not in wanted or name in owned or not node:continue
+    # An output appearing during enable/update can be prepared once the UI
+    # releases its lock. Do not fail or deadlock the in-flight ready handshake.
+    if deferred_mixer and 'HW_VOLUME_CTRL' in sink.get('flags',[]):continue
     if not arrivals.ready(sink,serial(node),time.monotonic()):
      pending=True;continue
     prior=levels.restore_for(sink,allow_restore=config.get('autostart',True))

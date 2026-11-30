@@ -5,8 +5,96 @@ are deliberately left to the caller.
 """
 import os
 import hashlib
+import ctypes
 from pathlib import Path
 import re
+
+
+def reserved_playback_steps(card_index: str) -> dict[tuple[str, int], int]:
+    """Read ALSA's mixer without changing it; reserve one step below full scale.
+
+    Some hardware volume wheels stop sending increase events when the physical
+    mixer is at its maximum, even if the separate software volume is below it.
+    Choose a raw hardware step, not a percentage: the latter may round back to
+    maximum. Match ACP's playback rounding for its usual ``volume = zero``.
+    Missing/invalid dB data, common capture/playback controls, muted and coarse
+    steps are left alone. Failure to open/load the mixer is distinguishable from
+    a successfully examined card that has no eligible controls.
+    """
+    if not isinstance(card_index, str) or not re.fullmatch(r'[0-9]+', card_index):
+        raise OSError('Invalid ALSA card index')
+    lib = ctypes.CDLL('libasound.so.2')
+    ptr, number = ctypes.c_void_p, ctypes.c_long
+    integer = ctypes.c_int
+    number_ptr = ctypes.POINTER(number)
+    signatures = {
+        'snd_mixer_open': (integer, [ctypes.POINTER(ptr), integer]),
+        'snd_mixer_attach': (integer, [ptr, ctypes.c_char_p]),
+        'snd_mixer_selem_register': (integer, [ptr, ptr, ptr]),
+        'snd_mixer_load': (integer, [ptr]),
+        'snd_mixer_close': (integer, [ptr]),
+        'snd_mixer_first_elem': (ptr, [ptr]),
+        'snd_mixer_elem_next': (ptr, [ptr]),
+        'snd_mixer_selem_is_active': (integer, [ptr]),
+        'snd_mixer_selem_get_name': (ctypes.c_char_p, [ptr]),
+        'snd_mixer_selem_get_index': (ctypes.c_uint, [ptr]),
+        'snd_mixer_selem_has_playback_volume': (integer, [ptr]),
+        'snd_mixer_selem_has_common_volume': (integer, [ptr]),
+        'snd_mixer_selem_get_playback_volume_range': (integer, [ptr, number_ptr, number_ptr]),
+        'snd_mixer_selem_ask_playback_dB_vol': (integer, [ptr, number, integer, number_ptr]),
+        'snd_mixer_selem_ask_playback_vol_dB': (integer, [ptr, number, number_ptr]),
+    }
+    for name, (result, args) in signatures.items():
+        function = getattr(lib, name)
+        function.restype, function.argtypes = result, args
+
+    def check(code: int, operation: str):
+        if code < 0:
+            raise OSError(-code, f'ALSA card {card_index}: {operation}')
+
+    mixer = ptr()
+    check(lib.snd_mixer_open(ctypes.byref(mixer), 0), 'open mixer')
+    steps = {}
+    try:
+        check(lib.snd_mixer_attach(mixer, f'hw:{card_index}'.encode()), 'attach mixer')
+        check(lib.snd_mixer_selem_register(mixer, None, None), 'register simple mixer')
+        check(lib.snd_mixer_load(mixer), 'load mixer')
+        element = lib.snd_mixer_first_elem(mixer)
+        while element:
+            current = element
+            element = lib.snd_mixer_elem_next(element)
+            if (lib.snd_mixer_selem_is_active(current) <= 0 or
+                    lib.snd_mixer_selem_has_playback_volume(current) <= 0 or
+                    lib.snd_mixer_selem_has_common_volume(current) != 0):
+                continue
+            low, high, unity = number(), number(), number()
+            if lib.snd_mixer_selem_get_playback_volume_range(current, ctypes.byref(low), ctypes.byref(high)) < 0:
+                continue
+            # ACP represents an explicit constant as an unsigned 32-bit value.
+            if not 0 <= low.value < high.value <= 0xffffffff:
+                continue
+            if (lib.snd_mixer_selem_ask_playback_dB_vol(current, 0, 1, ctypes.byref(unity)) < 0 or
+                    unity.value != high.value):
+                continue
+            adjacent = high.value - 1
+            unity_db, adjacent_db = number(), number()
+            if (lib.snd_mixer_selem_ask_playback_vol_dB(current, unity.value, ctypes.byref(unity_db)) < 0 or
+                    lib.snd_mixer_selem_ask_playback_vol_dB(current, adjacent, ctypes.byref(adjacent_db)) < 0):
+                continue
+            # ALSA's gain-mute sentinel is -9999999 centi-dB. Never pick a
+            # muted, nonmonotonic, or unusually coarse neighbouring step.
+            if adjacent_db.value <= -9999999 or not 0 <= unity_db.value - adjacent_db.value <= 300:
+                continue
+            raw_name = lib.snd_mixer_selem_get_name(current)
+            if raw_name:
+                try:
+                    name = raw_name.decode('utf-8')
+                except UnicodeDecodeError:
+                    continue
+                steps[(name, lib.snd_mixer_selem_get_index(current))] = adjacent
+    finally:
+        lib.snd_mixer_close(mixer)
+    return steps
 
 
 def find_profile(name: str = 'default.conf') -> Path:
@@ -37,6 +125,33 @@ def _body(line: str) -> str:
     return re.split(r'[;#]', line, maxsplit=1)[0].strip()
 
 
+def _element_key(section: str) -> tuple[str, int] | None:
+    """ACP accepts Element Name, 'Name', or "Name", with an optional index."""
+    if not section.startswith('Element '):
+        return None
+    element = section[8:].strip()
+    if element.startswith(('"', "'")):
+        end = element.find(element[0], 1)
+        if end < 0:
+            return None
+        name, suffix = element[1:end], element[end + 1:].strip()
+    else:
+        name, separator, index = element.partition(',')
+        name, suffix = name.strip(), (separator + index).strip()
+    if not name or (suffix and not re.fullmatch(r',\s*[0-9]+', suffix)):
+        return None
+    return name, int(suffix[1:]) if suffix else 0
+
+
+def _element_lines(lines):
+    key = None
+    for line in lines:
+        body = _body(line)
+        if body.startswith('[') and body.endswith(']'):
+            key = _element_key(body[1:-1].strip())
+        yield line, body, key
+
+
 def _prefix(folder: Path) -> str:
     return 'oab-' + hashlib.sha256(str(folder.resolve()).encode()).hexdigest()[:16] + '-'
 
@@ -53,7 +168,9 @@ def prepared_paths(profile: Path) -> dict[str, Path]:
 
 
 def prepare_profile(source_profile: Path, output_dir: Path, paths_dir: Path,
-                    fixed_pcm: int | None = None) -> Path:
+                    fixed_pcm: int | None = None, *,
+                    steps: dict[tuple[str, int], int] | None = None,
+                    applied: set[tuple[str, int]] | None = None) -> Path:
     """Clone a profile and its output paths, keeping input paths untouched.
 
     Profile/mapping names are preserved; output ports get private basename tokens.
@@ -61,6 +178,9 @@ def prepare_profile(source_profile: Path, output_dir: Path, paths_dir: Path,
     The default
     ``zero`` volume asks ALSA for its nearest 0 dB step. ``fixed_pcm`` optionally
     supplies a device-specific raw step for the PCM playback element only.
+    ``steps`` instead supplies automatically discovered raw steps indexed by
+    ALSA element name and index. ``applied`` optionally receives those keys
+    for which a reserved step was actually used.
     No source file is rewritten, and all inputs are validated before publishing.
     """
     source_profile = Path(source_profile).resolve(strict=True)
@@ -68,6 +188,12 @@ def prepare_profile(source_profile: Path, output_dir: Path, paths_dir: Path,
     output_dir = Path(output_dir).resolve()
     if fixed_pcm is not None and (type(fixed_pcm) is not int or fixed_pcm < 0):
         raise ValueError('fixed_pcm must be a nonnegative integer')
+    steps = {} if steps is None else steps
+    if any(not isinstance(key, tuple) or len(key) != 2 or not isinstance(key[0], str)
+           or type(key[1]) is not int or key[1] < 0
+           or type(value) is not int or not 0 <= value <= 0xffffffff
+           for key, value in steps.items()):
+        raise ValueError('Invalid reserved ALSA playback steps')
     if any(c.isspace() or c in '#;' for c in str(output_dir)):
         raise ValueError('ACP output directory must not contain whitespace or comment delimiters')
     pending: dict[Path, str] = {}
@@ -104,19 +230,12 @@ def prepare_profile(source_profile: Path, output_dir: Path, paths_dir: Path,
         if target in pending:
             return target
         result = []
-        section = ''
         for line in enter(source):
             body = _body(line)
             if body.startswith('.include '):
                 included = resolve_reference(body[9:].strip(), source.parent, paths_dir)
                 result.append(f'.include {clone_output(included)}\n')
             else:
-                if body.startswith('[') and body.endswith(']'):
-                    section = body[1:-1].strip()
-                if re.fullmatch(r'volume\s*=\s*merge', body):
-                    value = str(fixed_pcm) if fixed_pcm is not None and section in (
-                        'Element PCM', 'Element PCM,0') else 'zero'
-                    line = re.sub(r'(?<=\=)(\s*)merge\b', lambda m: m[1] + value, line, count=1)
                 result.append(line)
         active.remove(source)
         pending[target] = ''.join(result)
@@ -151,7 +270,44 @@ def prepare_profile(source_profile: Path, output_dir: Path, paths_dir: Path,
         return ''.join(result)
 
     result = output_dir / 'profile-sets' / source_profile.name
-    pending[result] = expand_profile(source_profile)
+    profile_content = expand_profile(source_profile)
+    calibrated_keys = set()
+    for line in profile_content.splitlines():
+        body = _body(line)
+        if body.startswith('[DecibelFix ') and body.endswith(']'):
+            calibrated_keys.add(_element_key('Element ' + body[len('[DecibelFix '):-1].strip()))
+    # Some routes share included elements, so account for limits and direction
+    # overrides across all reachable output paths before applying raw steps.
+    # A raw step is not safe if any route describes the corresponding control
+    # as capture, or puts a lower limit on it. Retain the existing zero policy.
+    capture_keys = set()
+    limits = {}
+    for content in pending.values():
+        for _, body, key in _element_lines(content.splitlines()):
+            if key is None:
+                continue
+            if re.fullmatch(r'direction\s*=\s*capture', body):
+                capture_keys.add(key)
+            if re.match(r'volume-limit\s*=', body):
+                raw_limit = body.split('=', 1)[1].strip()
+                limit = int(raw_limit) if re.fullmatch(r'[0-9]+', raw_limit) else -1
+                limits[key] = min(limit, limits.get(key, limit))
+    used = set()
+    for target, content in pending.items():
+        lines = []
+        for line, body, key in _element_lines(content.splitlines(keepends=True)):
+            if re.fullmatch(r'volume\s*=\s*merge', body):
+                value = 'zero'
+                if key not in capture_keys:
+                    if fixed_pcm is not None and key == ('PCM', 0):
+                        value = str(fixed_pcm)
+                    elif key in steps and key not in calibrated_keys and steps[key] <= limits.get(key, 0xffffffff):
+                        value = str(steps[key])
+                        used.add(key)
+                line = re.sub(r'(?<=\=)(\s*)merge\b', lambda m: m[1] + value, line, count=1)
+            lines.append(line)
+        pending[target] = ''.join(lines)
+    pending[result] = profile_content
     for path, original_name in root_paths.items():
         # Keep translated stock labels even though ACP's internal port key changes.
         # An explicit description-key in the source still takes precedence.
@@ -163,4 +319,6 @@ def prepare_profile(source_profile: Path, output_dir: Path, paths_dir: Path,
     for target, content in pending.items():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
+    if applied is not None:
+        applied.update(used)
     return result

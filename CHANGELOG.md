@@ -1,3 +1,9 @@
+# 1.0.2 — 30/11/2026
+
+- Melhora a compatibilidade com controles físicos de volume de dispositivos ALSA, como headsets USB que avisam que o volume físico está no máximo mesmo quando o volume do sistema ainda pode subir. A escala de cada controle é consultada automaticamente, sem regras por fabricante ou modelo. Quando a posição de 0 dB coincide com o limite superior, reserva-se um passo físico inferior que não produz mudo nem atenuação excessiva.
+- Migra os perfis nativos existentes quando a saída estiver disponível; dispositivos desconectados serão preparados quando voltarem. A política de áudio é recarregada somente quando o perfil muda, com recuperação dos níveis, rotas e perfis anteriores em caso de falha.
+- Processamento de áudio, curva, equalizador, presets, captura e preferências mantidos. A atenuação física adicional é limitada a um passo por controle elegível; o nível analógico máximo pode ficar ligeiramente menor. Controles sem uma escala compatível não são alterados por esta correção.
+
 # 1.0.1 — 27/11/2026
 
 - Corrige a restauração do volume de saída ao ligar ou reiniciar o computador. A integração nativa aguarda a estabilização da saída e guarda o último nível, balanço e mudo por dispositivo e porta; ajustes feitos durante a sessão continuam sob controle do sistema.

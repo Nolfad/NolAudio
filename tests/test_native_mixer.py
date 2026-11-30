@@ -7,10 +7,88 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from native_mixer import find_profile, prepare_profile, prepared_paths
+import native_mixer
+
+
+class PlaybackStepProbeTests(unittest.TestCase):
+    def fake_mixer(self):
+        # These tuples emulate the ALSA-reported, *raw* ranges and centi-dB
+        # values; no named headset/percentage heuristic is involved.
+        controls = {
+            1: ('Wireless Speaker', 0, 0, 64, 64, 0, -100, True, False),
+            2: ('PCM', 1, 1, 255, 255, 0, -20, True, False),
+            3: ('Capture', 0, 0, 20, 20, 0, -100, False, False),
+            4: ('Shared gain', 0, 0, 50, 50, 0, -100, True, True),
+            5: ('Has analog boost', 0, 0, 50, 30, 0, 1900, True, False),
+            6: ('Coarse step', 0, 0, 20, 20, 0, -400, True, False),
+            7: ('Next step muted', 0, 0, 1, 1, 0, -9999999, True, False),
+            8: ('Invalid range', 0, 10, 10, 10, 0, -100, True, False),
+            9: ('Missing dB data', 0, 0, 64, None, 0, None, True, False),
+            10: ('Already attenuated', 0, 0, 60, 60, -600, -650, True, False),
+            11: ('Reversed dB', 0, 0, 30, 30, -100, 100, True, False),
+        }
+        def output(arg, value):
+            if value is None:
+                return -22
+            arg._obj.value = value
+            return 0
+        def open_mixer(handle, mode):
+            return output(handle, 42)
+        def volume_range(e, low, high):
+            return output(low, controls[e][2]) or output(high, controls[e][3])
+        def volume_db(e, step, db):
+            return output(db, controls[e][5 if step == controls[e][3] else 6])
+        lib = Mock(spec=[
+            'snd_mixer_open', 'snd_mixer_attach', 'snd_mixer_selem_register',
+            'snd_mixer_load', 'snd_mixer_close', 'snd_mixer_first_elem',
+            'snd_mixer_elem_next', 'snd_mixer_selem_is_active',
+            'snd_mixer_selem_get_name', 'snd_mixer_selem_get_index',
+            'snd_mixer_selem_has_playback_volume', 'snd_mixer_selem_has_common_volume',
+            'snd_mixer_selem_get_playback_volume_range', 'snd_mixer_selem_ask_playback_dB_vol',
+            'snd_mixer_selem_ask_playback_vol_dB',
+        ])
+        lib.snd_mixer_open.side_effect = open_mixer
+        lib.snd_mixer_attach.return_value = 0
+        lib.snd_mixer_selem_register.return_value = 0
+        lib.snd_mixer_load.return_value = 0
+        lib.snd_mixer_close.return_value = 0
+        lib.snd_mixer_first_elem.return_value = 1
+        lib.snd_mixer_elem_next.side_effect = lambda e: e + 1 if e < len(controls) else None
+        lib.snd_mixer_selem_is_active.return_value = 1
+        lib.snd_mixer_selem_get_name.side_effect = lambda e: controls[e][0].encode()
+        lib.snd_mixer_selem_get_index.side_effect = lambda e: controls[e][1]
+        lib.snd_mixer_selem_has_playback_volume.side_effect = lambda e: controls[e][7]
+        lib.snd_mixer_selem_has_common_volume.side_effect = lambda e: controls[e][8]
+        lib.snd_mixer_selem_get_playback_volume_range.side_effect = volume_range
+        lib.snd_mixer_selem_ask_playback_dB_vol.side_effect = lambda e, db, rounding, step: output(step, controls[e][4])
+        lib.snd_mixer_selem_ask_playback_vol_dB.side_effect = volume_db
+        return lib
+
+    def test_reads_attached_card_and_reserves_only_safe_playback_controls(self):
+        lib = self.fake_mixer()
+        with patch('ctypes.CDLL', return_value=lib):
+            result = native_mixer.reserved_playback_steps('7')
+        self.assertEqual(result, {('Wireless Speaker', 0): 63,
+                                  ('PCM', 1): 254, ('Already attenuated', 0): 59})
+        self.assertEqual(lib.snd_mixer_attach.call_args.args[1], b'hw:7')
+        self.assertTrue(all(args[1:3] == (0, 1)
+                            for args, kwargs in lib.snd_mixer_selem_ask_playback_dB_vol.call_args_list))
+        lib.snd_mixer_close.assert_called_once()
+
+    def test_mixer_open_or_load_failure_is_distinguished_from_no_safe_step(self):
+        lib = self.fake_mixer()
+        lib.snd_mixer_load.return_value = -19
+        with patch('ctypes.CDLL', return_value=lib), self.assertRaises(OSError):
+            native_mixer.reserved_playback_steps('7')
+        lib.snd_mixer_close.assert_called_once()
+        lib = self.fake_mixer()
+        lib.snd_mixer_first_elem.return_value = None
+        with patch('ctypes.CDLL', return_value=lib):
+            self.assertEqual(native_mixer.reserved_playback_steps('7'), {})
 
 
 class NativeMixerTests(unittest.TestCase):
@@ -57,6 +135,55 @@ class NativeMixerTests(unittest.TestCase):
         common = next(self.out.glob('paths/*-analog-output.conf.common')).read_text()
         self.assertIn('[Element PCM]\nvolume = 61', common)
         self.assertIn('[Element Master]\nvolume = zero', common)
+
+    def test_generic_steps_match_quoted_and_indexed_output_elements_only(self):
+        common = self.paths / 'analog-output.conf.common'
+        common.write_text('[Element "Wireless Speaker",2]\nvolume = merge # preserve comment\n'
+                          'switch = mute\n[Element Wireless Speaker]\nvolume = merge\n'
+                          '[Element PCM,1]\nvolume = merge\n[Element PCM]\nvolume = merge\n'
+                          '[Element Capture]\nvolume = merge\ndirection = capture\n'
+                          '[Element Limited]\nvolume = merge\nvolume-limit = 31\n'
+                          '[Element Within Limit]\nvolume = merge\nvolume-limit = 63\n')
+        mic = self.paths / 'analog-input-mic.conf'
+        mic_before = mic.read_bytes()
+        steps = {('Wireless Speaker', 2): 31, ('PCM', 1): 127,
+                 ('Capture', 0): 10, ('Mic', 0): 20, ('Limited', 0): 63,
+                 ('Within Limit', 0): 63}
+        applied = set()
+        prepare_profile(self.profile, self.out, self.paths, steps=steps, applied=applied)
+        common = next(self.out.glob('paths/*-analog-output.conf.common')).read_text()
+        self.assertIn('[Element "Wireless Speaker",2]\nvolume = 31 # preserve comment\nswitch = mute', common)
+        self.assertIn('[Element Wireless Speaker]\nvolume = zero', common)
+        self.assertIn('[Element PCM,1]\nvolume = 127', common)
+        self.assertIn('[Element PCM]\nvolume = zero', common)
+        self.assertNotIn('volume = 10', common)
+        self.assertIn('[Element Limited]\nvolume = zero\nvolume-limit = 31', common)
+        self.assertIn('[Element Within Limit]\nvolume = 63\nvolume-limit = 63', common)
+        self.assertEqual(applied, {('Wireless Speaker', 2), ('PCM', 1), ('Within Limit', 0)})
+        self.assertEqual(mic.read_bytes(), mic_before)
+
+    def test_shared_output_include_respects_capture_and_limit_overrides(self):
+        (self.paths / 'analog-output.conf').write_text(
+            '.include analog-output.conf.common\n[Element PCM]\nvolume-limit = 31\n'
+            '[Element Master]\ndirection = capture\n')
+        applied = set()
+        prepare_profile(self.profile, self.out, self.paths,
+                        steps={('PCM', 0): 63, ('Master', 0): 63}, applied=applied)
+        common = next(self.out.glob('paths/*-analog-output.conf.common')).read_text()
+        self.assertEqual(applied, set())
+        self.assertNotIn('volume = 63', common)
+
+    def test_explicit_profile_decibel_fix_retains_stock_unity_mapping(self):
+        # A profile can supply its own calibration, superseding ALSA's dB map.
+        (self.root / 'mappings.conf').write_text(
+            (self.root / 'mappings.conf').read_text() + '\n[DecibelFix PCM]\ndB-values = 0:-64.0 64:12.0\n')
+        applied = set()
+        prepare_profile(self.profile, self.out, self.paths,
+                        steps={('PCM', 0): 63, ('Master', 0): 63}, applied=applied)
+        common = next(self.out.glob('paths/*-analog-output.conf.common')).read_text()
+        self.assertIn('[Element PCM]\nvolume = zero', common)
+        self.assertIn('[Element Master]\nvolume = 63', common)
+        self.assertEqual(applied, {('Master', 0)})
 
     def test_missing_output_fails_without_publishing_profile(self):
         (self.paths / 'analog-output.conf.common').unlink()

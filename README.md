@@ -1,6 +1,6 @@
-# Open Audio Bridge 1.0.1
+# Open Audio Bridge 1.0.2
 
-A série 1.0 consolida a interface e o processamento de áudio já aprovados na 0.7.2. A versão 1.0.1 corrige a restauração do volume e oferece avisos de novas versões, sem alterar as curvas, o equalizador ou o motor de áudio.
+A série 1.0 consolida a interface e o processamento de áudio já aprovados na 0.7.2. A versão 1.0.2 melhora a compatibilidade com controles físicos de volume ALSA, mantendo as correções de restauração de volume e os avisos de atualização da 1.0.1. As curvas, o equalizador e o motor de áudio permanecem os mesmos.
 
 Controle de volume integrado ao KDE, com instalação gráfica e restauração do áudio anterior. Validado em Tuxedo OS, com PipeWire 1.6.8 e WirePlumber 0.5.15.
 
@@ -8,11 +8,11 @@ Controle de volume integrado ao KDE, com instalação gráfica e restauração d
 
 ## Baixar e instalar
 
-**Tuxedo OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.0.1/open-audio-bridge-installer_1.0.1_all.deb).**
+**Tuxedo OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.0.2/open-audio-bridge-installer_1.0.2_all.deb).**
 
 Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo para abrir o gerenciador de programas e instalar. Depois abra **Instalar ou atualizar Open Audio Bridge** no menu e clique em **Instalar e ativar**. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa durante a instalação do pacote.
 
-**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.0.1/open-audio-bridge-installer-1.0.1-1-any.pkg.tar.zst).** Veja as instruções abaixo.
+**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.0.2/open-audio-bridge-installer-1.0.2-1-any.pkg.tar.zst).** Veja as instruções abaixo.
 
 A [última release](https://github.com/Nolfad/open-audio-bridge/releases/latest) também oferece o ZIP como alternativa. Os downloads são públicos, sem login no GitHub. O arquivo `SHA256SUMS` permite conferir a integridade dos pacotes.
 
@@ -20,7 +20,7 @@ Para testar alterações ainda não lançadas, há pacotes temporários em [Acti
 
 ## Instalar com .deb
 
-1. Baixe **open-audio-bridge-installer_1.0.1_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
+1. Baixe **open-audio-bridge-installer_1.0.2_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
 2. Abra **Instalar ou atualizar Open Audio Bridge** no menu e clique em **Instalar e ativar**.
 3. Depois use **Open Audio Bridge** no menu ou o ícone da bandeja.
 
@@ -30,11 +30,11 @@ São necessários **PipeWire 1.6+ e WirePlumber 0.5.15+**. O .deb declara essas 
 
 ## Instalar no Arch Linux
 
-1. Baixe **open-audio-bridge-installer-1.0.1-1-any.pkg.tar.zst** da release.
+1. Baixe **open-audio-bridge-installer-1.0.2-1-any.pkg.tar.zst** da release.
 2. Na pasta onde baixou o arquivo, execute:
 
    ```sh
-   sudo pacman -U ./open-audio-bridge-installer-1.0.1-1-any.pkg.tar.zst
+   sudo pacman -U ./open-audio-bridge-installer-1.0.2-1-any.pkg.tar.zst
    ```
 
 3. Abra **Instalar ou atualizar Open Audio Bridge** no menu e clique em **Instalar e ativar**.
@@ -88,6 +88,8 @@ Esta versão não é um Flatpak nem foi enviada ao Flathub. O processamento atua
 - O ícone do Open Audio Bridge permanece na bandeja e inicia com a sessão. Clique nele para abrir a janela, ativar/desativar o efeito ou conferir o estado. Fechar a janela mantém o ícone e o processamento ativos. O ícone de áudio do KDE continua controlando o mesmo volume.
 
 O efeito é inserido dentro das saídas reais estéreo. No modo automático, as saídas disponíveis ficam preparadas para que a troca no KDE não dependa de abrir a janela. As regras do próprio sistema decidem a saída após uma desconexão. No modo fixo, o efeito aguarda aquela saída; outras continuam com áudio original.
+
+Para controles físicos de volume ALSA, o OAB consulta a escala real do hardware: quando 0 dB corresponde ao último passo e há um passo imediatamente inferior compatível, reserva esse pequeno intervalo para que dispositivos que bloqueiam o aumento de volume no máximo possam continuar enviando o comando. Não há uma lista de modelos. Controles compartilhados com captura, escalas sem dados confiáveis ou passos excessivamente grandes mantêm o comportamento anterior. A migração dos perfis existentes ocorre ao primeiro uso da saída e pode recriar as saídas por alguns instantes uma única vez, preservando as rotas e os níveis.
 
 A integração local foi validada com saídas ALSA USB (HyperX Cloud Flight) e HDMI. Saídas surround e controles de volume por hardware de Bluetooth não são suportados nesta versão. Os microfones não recebem processamento nem alterações de ganho.
 
