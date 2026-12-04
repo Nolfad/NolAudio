@@ -236,17 +236,25 @@ class GuiTests(unittest.TestCase):
   window,state=self.native_window(updates=dict(automatic=False,notifications=True,available_version='99.1.0',state='available'))
   self.assertTrue(window.update_notify.isChecked())
   window.tabs.setCurrentIndex(0);window.hide()
-  with mock.patch.object(W.QSystemTrayIcon,'isSystemTrayAvailable',return_value=True),mock.patch.object(W.QSystemTrayIcon,'supportsMessages',return_value=True),mock.patch.object(window.tray,'showMessage') as show:
+  with mock.patch.object(window.update_notifications,'show',return_value=True) as show:
    self.assertTrue(window.show_update_notification('99.1.0',False));show.assert_called_once()
   self.assertIn('99.1.0',show.call_args.args[1]);self.assertFalse(window.isVisible())
-  window.tray.messageClicked.emit();self.assertIs(window.tabs.currentWidget(),window.updates_page);self.assertTrue(window.isVisible())
+  # Qt's generic Unix tray backend emits messageClicked for foreign actions.
+  window.tray.messageClicked.emit();self.assertFalse(window.isVisible());self.assertEqual(window.tabs.currentIndex(),0)
+  window.update_notifications.opened.emit();self.assertIs(window.tabs.currentWidget(),window.updates_page);self.assertTrue(window.isVisible())
   self.assertNotIn('manual_update',json.loads(state.read_text()))
   window.update_notify.setChecked(False);wait(.25);self.assertFalse(json.loads(state.read_text())['updates']['notifications'])
   self.assertFalse(json.loads(state.read_text())['updates']['automatic'])
- def test_notification_not_claimed_when_tray_unavailable(self):
+ def test_unrelated_tray_notification_never_opens_window(self):
+  window,_=self.native_window();window.tabs.setCurrentIndex(0);window.hide()
+  window.tray.messageClicked.emit()
+  self.assertFalse(window.isVisible());self.assertEqual(window.tabs.currentIndex(),0)
+  window.tray.activated.emit(W.QSystemTrayIcon.Trigger);self.assertTrue(window.isVisible())
+
+ def test_notification_not_claimed_when_dbus_unavailable(self):
   window,_=self.native_window()
-  with mock.patch.object(W.QSystemTrayIcon,'isSystemTrayAvailable',return_value=False),mock.patch.object(window.tray,'showMessage') as show:
-   self.assertFalse(window.show_update_notification('99.1.0',False));show.assert_not_called()
+  with mock.patch.object(window.update_notifications,'show',return_value=False) as show:
+   self.assertFalse(window.show_update_notification('99.1.0',False));show.assert_called_once()
  def test_update_error_preserves_audio_status_and_shows_version(self):
   window,_=self.native_window(version=gui.VERSION,installed=True,updates=dict(automatic=False,last_checked=0,available_version='99.1.0',message='Tente novamente.',error='Sem conexão',state='error'))
   self.assertFalse(window.update_auto.isChecked())

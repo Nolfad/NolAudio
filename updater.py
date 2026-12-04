@@ -139,7 +139,7 @@ def notification_message(version,auto):
 
 def notify_running_gui(version,auto):
  # Use the existing user-scoped singleton; an acknowledgement means the
- # running interface could actually display a clickable tray notification.
+ # running interface could actually display its own clickable desktop notification.
  try:
   from PyQt5 import QtCore,QtNetwork
   app=QtCore.QCoreApplication.instance() or QtCore.QCoreApplication(['oab-update'])

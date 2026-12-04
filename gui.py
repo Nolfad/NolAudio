@@ -5,9 +5,59 @@ import updater
 import sound
 import meter_ui
 from pathlib import Path
-from PyQt5 import QtCore,QtGui,QtNetwork,QtWidgets as W
+from PyQt5 import QtCore,QtDBus,QtGui,QtNetwork,QtWidgets as W
 from bridge import MAX_VOLUME,VERSION
 ROOT=Path(__file__).resolve().parent
+
+class UpdateNotifications(QtCore.QObject):
+ # Qt 5's generic Unix tray backend emits messageClicked for *every* desktop
+ # ActionInvoked signal. Track our own freedesktop notification IDs instead.
+ opened=QtCore.pyqtSignal()
+ SERVICE='org.freedesktop.Notifications'
+ PATH='/org/freedesktop/Notifications'
+ ACTION='default'
+ def __init__(self,parent=None):
+  super().__init__(parent);self.bus=QtDBus.QDBusConnection.sessionBus();self.owner='';self.ids=set()
+  self.watcher=QtDBus.QDBusServiceWatcher(self.SERVICE,self.bus,QtDBus.QDBusServiceWatcher.WatchForOwnerChange,self)
+  self.watcher.serviceOwnerChanged.connect(self.owner_changed)
+ def drop_owner(self):
+  if self.owner:
+   self.bus.disconnect(self.owner,self.PATH,self.SERVICE,'ActionInvoked',self.action_invoked)
+   self.bus.disconnect(self.owner,self.PATH,self.SERVICE,'NotificationClosed',self.notification_closed)
+  self.owner='';self.ids.clear()
+ def owner_changed(self,service,old,new):
+  # IDs belong to a particular notification daemon instance. A replacement
+  # daemon may reuse an old numeric ID; it must never open this window.
+  if service==self.SERVICE and self.owner and old==self.owner and old!=new:self.drop_owner()
+ def connect_owner(self,owner):
+  if owner==self.owner:return True
+  self.drop_owner();self.owner=owner
+  if not self.bus.connect(owner,self.PATH,self.SERVICE,'ActionInvoked',self.action_invoked) or not self.bus.connect(owner,self.PATH,self.SERVICE,'NotificationClosed',self.notification_closed):
+   self.drop_owner();return False
+  return True
+ @QtCore.pyqtSlot('uint',str,'QDBusMessage')
+ def action_invoked(self,notification_id,action,message):
+  if message.service()==self.owner and notification_id in self.ids and action in (self.ACTION,'open-updates'):
+   self.ids.discard(notification_id);self.opened.emit()
+ @QtCore.pyqtSlot('uint','uint','QDBusMessage')
+ def notification_closed(self,notification_id,reason,message):
+  if message.service()==self.owner:self.ids.discard(notification_id)
+ def show(self,title,body):
+  if not self.bus.isConnected():return False
+  owner=self.bus.interface().serviceOwner(self.SERVICE)
+  if not owner.isValid() or not owner.value() or not self.connect_owner(owner.value()):return False
+  # Explicitly marshal 'u' and 'as'; Python's ordinary int/list would use
+  # signed int/variant array and not match the Notify method signature.
+  arg=QtDBus.QDBusArgument;meta=QtCore.QMetaType;actions=arg();actions.beginArray(meta.QString)
+  for value in (self.ACTION,'Abrir atualizações','open-updates','Abrir atualizações'):actions.add(value,meta.QString)
+  actions.endArray()
+  message=QtDBus.QDBusMessage.createMethodCall(self.owner,self.PATH,self.SERVICE,'Notify')
+  message.setArguments(['Open Audio Bridge',arg(0,meta.UInt),'software-update-available',title,body,actions,{'desktop-entry':'open-audio-bridge'},15000])
+  reply=self.bus.call(message,QtDBus.QDBus.Block,750)
+  values=reply.arguments()
+  if reply.type()!=QtDBus.QDBusMessage.ReplyMessage or reply.service()!=self.owner or reply.signature()!='u' or len(values)!=1 or type(values[0]) is not int or values[0]<=0:return False
+  self.ids.add(values[0]);return True
+
 class HeaderLine(W.QLabel):
  # A permanent single-line row: status text and long device names must never
  # change the geometry of the tabs below. Full text remains in the tooltip.
@@ -61,7 +111,8 @@ class Window(W.QMainWindow):
   self.mute.toggled.connect(lambda v:self.execute('mute','1' if v else '0'))
   self.toggle.clicked.connect(lambda:self.execute('disable' if self.last.get('enabled') else 'enable'))
   self.refresh_button.clicked.connect(self.refresh);self.remove.clicked.connect(self.uninstall)
-  self.tray=W.QSystemTrayIcon(self.windowIcon(),self);menu=W.QMenu();menu.addAction('Abrir controle',self.show_window);menu.addAction('Atualizações',self.show_updates);menu.addAction('Sair da interface',self.quit_ui);self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.show_window() if reason==W.QSystemTrayIcon.Trigger else None);self.tray.setToolTip('Open Audio Bridge');self.tray.messageClicked.connect(self.show_updates)
+  self.tray=W.QSystemTrayIcon(self.windowIcon(),self);menu=W.QMenu();menu.addAction('Abrir controle',self.show_window);menu.addAction('Atualizações',self.show_updates);menu.addAction('Sair da interface',self.quit_ui);self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.show_window() if reason==W.QSystemTrayIcon.Trigger else None);self.tray.setToolTip('Open Audio Bridge')
+  self.update_notifications=UpdateNotifications(self);self.update_notifications.opened.connect(self.show_updates)
   if self.use_tray:self.tray.show()
   self.meter=meter_ui.SpectrumController(ROOT,self.eq_sliders,self)
   self.tabs.currentChanged.connect(self.sync_meter)
@@ -103,10 +154,10 @@ class Window(W.QMainWindow):
  def show_updates(self):
   self.tabs.setCurrentWidget(self.updates_page);self.show_window();self.refresh()
  def show_update_notification(self,version,auto):
-  if not self.use_tray or not W.QSystemTrayIcon.isSystemTrayAvailable() or not W.QSystemTrayIcon.supportsMessages():return False
+  if not self.use_tray:return False
   try:title,body=updater.notification_message(version,auto)
   except ValueError:return False
-  self.tray.showMessage(title,body,W.QSystemTrayIcon.Information,15000);return True
+  return self.update_notifications.show(title,body)
  def sync_updates(self,data):
   updates=data.get('updates') or {};installed=data.get('version')
   self.update_version.setText('Interface em execução: '+VERSION+'\nVersão instalada: '+(str(installed) if data.get('installed') and installed else 'não informada'))

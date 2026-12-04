@@ -1,3 +1,8 @@
+# 1.0.3 — 04/12/2026
+
+- Corrige a abertura indevida da janela do OAB ao clicar em notificações de outros aplicativos no KDE/Qt 5. Os avisos de atualização usam o identificador retornado pelo servidor de notificações e só aceitam as próprias ações; o clique no ícone da bandeja continua funcionando normalmente.
+- Preserva notificações e atualizações automáticas, preferências, configurações e motor de áudio. Não altera a qualidade de reprodução.
+
 # 1.0.2 — 30/11/2026
 
 - Melhora a compatibilidade com controles físicos de volume de dispositivos ALSA, como headsets USB que avisam que o volume físico está no máximo mesmo quando o volume do sistema ainda pode subir. A escala de cada controle é consultada automaticamente, sem regras por fabricante ou modelo. Quando a posição de 0 dB coincide com o limite superior, reserva-se um passo físico inferior que não produz mudo nem atenuação excessiva.
