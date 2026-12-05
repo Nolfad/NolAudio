@@ -443,7 +443,7 @@ def set_volume(value):
         sink = b.sink_by_name(name)
         current = levels(sink)
         b.run(['pactl', 'set-sink-volume', name] +
-              [f'{p*r:.5f}%' for r in current['balance']])
+              b.raw_volume_args(p, current['balance']))
         current['volume'] = p
         b.save(LAST, current)
 
@@ -620,15 +620,21 @@ def install(source, preserve_enabled=False, scheduled=False):
             shutil.copytree(b.APP, backup/'app')
         if b.STATE.exists():
             shutil.copytree(b.STATE, backup/'state')
+        shadow = b.obsolete_menu_shadow()
+        shadow_paths = [shadow] if shadow else []
         files = list(dict.fromkeys([b.SERVICE, b.DESKTOP, b.AUTOSTART, updater.SERVICE, updater.TIMER,
-                                   *[Path(p) for p in b.read(b.BASELINE, {}).get('files', {})]]))
+                                   *shadow_paths, *[Path(p) for p in b.read(b.BASELINE, {}).get('files', {})]]))
         snapshot = b.snapshot(files)
         b.save(backup/'files.json', snapshot)
         try:
             if managed:
                 suspend()
+                if shadow:
+                    baseline = b.read(b.BASELINE)
+                    baseline['files'].setdefault(str(shadow), snapshot[str(shadow)])
+                    b.save(b.BASELINE, baseline)
             else:
-                b.save(b.BASELINE, {'files': b.snapshot([b.SERVICE, b.DESKTOP, b.AUTOSTART]),
+                b.save(b.BASELINE, {'files': b.snapshot([b.SERVICE, b.DESKTOP, b.AUTOSTART, *shadow_paths]),
                                     'default': b.default_sink()})
             # No system-wide packages, policy files or audio server restarts.
             if b.APP.exists():
@@ -649,6 +655,7 @@ def install(source, preserve_enabled=False, scheduled=False):
             b.atomic(b.SERVICE, _unit_file())
             b.atomic(b.DESKTOP, b.desktop_text())
             b.atomic(b.AUTOSTART, b.desktop_text(True))
+            b.hide_obsolete_menu(shadow)
             b.run(['systemctl', '--user', 'daemon-reload'])
             desired = before.get('enabled', True) if preserve_enabled else True
             b.save(b.SETTINGS, dict(config, enabled=desired))

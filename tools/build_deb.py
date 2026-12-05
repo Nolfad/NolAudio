@@ -43,7 +43,7 @@ def build_deb(stage, source_paths, version, output):
             target.chmod(0o644)
         for source, destination, mode in (
             ('packaging/open-audio-bridge', 'usr/bin/open-audio-bridge', 0o755),
-            ('packaging/open-audio-bridge-installer.desktop', 'usr/share/applications/open-audio-bridge-installer.desktop', 0o644),
+            ('packaging/open-audio-bridge-installer.desktop', 'usr/share/applications/open-audio-bridge.desktop', 0o644),
             ('packaging/README', f'usr/share/doc/{PACKAGE}/README', 0o644),
             ('LICENSE', f'usr/share/doc/{PACKAGE}/copyright', 0o644),
         ):
@@ -63,7 +63,7 @@ def build_deb(stage, source_paths, version, output):
             f'Installed-Size: {(size + 1023) // 1024}\n'
             'Description: Bootstrap installer for NolAudio (formerly Open Audio Bridge)\n'
             ' Installs source and a launcher for a separate per-user audio application.\n'
-            ' Run the NolAudio installer from the desktop menu to install in your account.\n'
+            ' Open NolAudio from the desktop menu to configure audio in your account.\n'
             ' Runtime updates are managed by the application, independently of dpkg.\n'
             ' Removing this package does not remove per-user applications or settings.\n',
             encoding='utf-8',

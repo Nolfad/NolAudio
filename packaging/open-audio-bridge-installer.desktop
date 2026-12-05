@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Install or update NolAudio
-Name[pt_BR]=Instalar ou atualizar NolAudio
-Comment=Install or open NolAudio in your account
-Comment[pt_BR]=Instalar ou abrir NolAudio na sua conta
+Name=NolAudio
+Name[pt_BR]=NolAudio
+Comment=Sound enhancement and peak protection
+Comment[pt_BR]=Volume confortável e proteção de picos
 Exec=/usr/bin/open-audio-bridge
 Icon=audio-volume-high
 Terminal=false

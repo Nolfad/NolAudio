@@ -1,8 +1,8 @@
-# NolAudio 1.1.0
+# NolAudio 1.1.1
 
 *Anteriormente Open Audio Bridge.*
 
-A versão 1.1.0 apresenta o novo nome NolAudio, modo de compatibilidade para PipeWire antigo e nivelador automático opcional para reduzir diferenças excessivas de volume entre diálogos e efeitos. A integração nativa e os presets musicais da série 1.0 são preservados. A atualização mantém o mesmo repositório, pacotes, serviços, caminhos e configurações internos.
+A série 1.1 apresenta o novo nome NolAudio, modo de compatibilidade para PipeWire antigo e nivelador automático opcional para reduzir diferenças excessivas de volume entre diálogos e efeitos. A integração nativa e os presets musicais da série 1.0 são preservados. A atualização mantém o mesmo repositório, pacotes, serviços, caminhos e configurações internos. A versão 1.1.1 corrige a instalação e o controle de volume com o pactl antigo do Pop!_OS 22.04 em português e unifica o atalho do menu.
 
 Controle de volume integrado ao KDE, com instalação gráfica e restauração do áudio anterior. Validado em Tuxedo OS, com PipeWire 1.6.8 e WirePlumber 0.5.15.
 
@@ -10,11 +10,11 @@ Controle de volume integrado ao KDE, com instalação gráfica e restauração d
 
 ## Baixar e instalar
 
-**Tuxedo OS, Pop!_OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.0/open-audio-bridge-installer_1.1.0_all.deb).**
+**Tuxedo OS, Pop!_OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.1/open-audio-bridge-installer_1.1.1_all.deb).**
 
-Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo para abrir o gerenciador de programas e instalar. Depois abra **Instalar ou atualizar NolAudio** no menu e clique em **Instalar e ativar**. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa durante a instalação do pacote.
+Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo para abrir o gerenciador de programas e instalar. Depois abra **NolAudio** no menu. Na primeira execução, clique em **Ativar NolAudio**; o aplicativo abrirá automaticamente. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa durante a instalação do pacote.
 
-**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.0/open-audio-bridge-installer-1.1.0-1-any.pkg.tar.zst).** Veja as instruções abaixo.
+**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.1/open-audio-bridge-installer-1.1.1-1-any.pkg.tar.zst).** Veja as instruções abaixo.
 
 A [última release](https://github.com/Nolfad/open-audio-bridge/releases/latest) também oferece o ZIP como alternativa. Os downloads são públicos, sem login no GitHub. O arquivo `SHA256SUMS` permite conferir a integridade dos pacotes.
 
@@ -22,8 +22,8 @@ Para testar alterações ainda não lançadas, há pacotes temporários em [Acti
 
 ## Instalar com .deb
 
-1. Baixe **open-audio-bridge-installer_1.1.0_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
-2. Abra **Instalar ou atualizar NolAudio** no menu e clique em **Instalar e ativar**.
+1. Baixe **open-audio-bridge-installer_1.1.1_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
+2. Abra **NolAudio** no menu e clique em **Ativar NolAudio**.
 3. Depois use **NolAudio** no menu ou o ícone da bandeja.
 
 O pacote é um **instalador**, sem scripts que alterem o áudio ao instalar pelo APT. A aplicação e suas atualizações ficam na conta do usuário. A versão mostrada pelo gerenciador de pacotes é a do instalador; a versão do programa aparece na aba Atualizações. Este download não configura um repositório APT. Para remover tudo, desinstale primeiro pelo aplicativo e depois remova o pacote `open-audio-bridge-installer`. Remover apenas o pacote não apaga aplicativos pessoais ou backups.
@@ -32,14 +32,14 @@ São necessários **PipeWire 1.0+ e WirePlumber 0.4+**. O modo nativo continua e
 
 ## Instalar no Arch Linux
 
-1. Baixe **open-audio-bridge-installer-1.1.0-1-any.pkg.tar.zst** da release.
+1. Baixe **open-audio-bridge-installer-1.1.1-1-any.pkg.tar.zst** da release.
 2. Na pasta onde baixou o arquivo, execute:
 
    ```sh
-   sudo pacman -U ./open-audio-bridge-installer-1.1.0-1-any.pkg.tar.zst
+   sudo pacman -U ./open-audio-bridge-installer-1.1.1-1-any.pkg.tar.zst
    ```
 
-3. Abra **Instalar ou atualizar NolAudio** no menu e clique em **Instalar e ativar**.
+3. Abra **NolAudio** no menu e clique em **Ativar NolAudio**.
 4. Use **NolAudio** pelo menu ou pela bandeja normalmente.
 
 O pacman resolve as dependências dos repositórios configurados. Mantenha o Arch atualizado, sem atualizações parciais. São necessários PipeWire 1.0+, WirePlumber 0.4+, `pipewire-audio`, `pipewire-pulse`, `libpulse` (fornece `pactl`), Python 3.10+, `python-pyqt5`, `qt5-wayland`, `gcc`, `glibc` e `systemd`. O programa depende de uma sessão com PipeWire/WirePlumber: quem ainda usa o servidor PulseAudio precisa migrar o áudio antes. Não confirme remoções de componentes sem revisar a transação do pacman.
@@ -54,7 +54,7 @@ A construção, os testes e a instalação do pacote são verificados em um ambi
 
 1. Extraia o ZIP em uma pasta.
 2. Abra **Instalar.desktop** (aparece como **Instalar NolAudio**).
-3. Clique em **Instalar e ativar**. Se o KDE pedir, autorize a execução do lançador.
+3. Clique em **Ativar NolAudio**. Se o KDE pedir, autorize a execução do lançador.
 4. Clique em **Abrir controle**. Depois, abra **NolAudio** pelo menu de aplicativos ou pelo ícone na bandeja.
 
 A instalação fica na sua conta, sem sudo. A pasta extraída pode ser removida depois. Atualizações usam o mesmo instalador e preservam a configuração anterior. Na migração da saída virtual, o nível anterior é convertido para a nova escala. A primeira ativação limita o fone anteriormente escolhido a 50% e as demais saídas a 35%; depois você pode ajustar normalmente até 150%. Atualizações do modo nativo preservam os volumes dos dispositivos.

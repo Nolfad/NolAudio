@@ -111,7 +111,16 @@ class DebianPackageTests(unittest.TestCase):
             self.assertFalse((packaged / 'lib').exists())
             self.assertFalse((packaged / '.git').exists())
             self.assertEqual((extracted / 'usr/bin/open-audio-bridge').stat().st_mode & 0o777, 0o755)
-            self.assertIn('Exec=/usr/bin/open-audio-bridge', (extracted / 'usr/share/applications/open-audio-bridge-installer.desktop').read_text())
+            # The system package and per-user shortcut share one desktop ID,
+            # so XDG menu precedence shows one entry, not two launchers.
+            import bridge
+            applications = extracted / 'usr/share/applications'
+            self.assertEqual({path.name for path in applications.glob('*.desktop')}, {bridge.DESKTOP.name})
+            desktop = (applications / bridge.DESKTOP.name).read_text()
+            self.assertIn('Exec=/usr/bin/open-audio-bridge', desktop)
+            self.assertIn('\nName=NolAudio\n', desktop)
+            self.assertIn('\nName[pt_BR]=NolAudio\n', desktop)
+            self.assertIn('\nName=NolAudio\n', bridge.desktop_text())
             self.assertIn('MIT', (extracted / 'usr/share/doc/open-audio-bridge-installer/copyright').read_text())
             self.assertIn('dpkg', (extracted / 'usr/share/doc/open-audio-bridge-installer/README').read_text())
 

@@ -2,7 +2,7 @@
 """Open Audio Bridge desktop lifecycle and PipeWire graph. No root required."""
 from pathlib import Path
 import argparse,base64,fcntl,json,math,os,shutil,signal,subprocess,sys,time,tempfile
-VERSION='1.1.0'
+VERSION='1.1.1'
 MAX_VOLUME=150
 ROOT=Path(__file__).resolve().parent
 HOME_DIR=Path.home()
@@ -12,13 +12,19 @@ SETTINGS=STATE/'settings.json'
 BASELINE=STATE/'baseline.json'
 SERVICE=HOME_DIR/'.config/systemd/user/open-audio-bridge.service'
 DESKTOP=HOME_DIR/'.local/share/applications/open-audio-bridge.desktop'
+OLD_PACKAGE_DESKTOP=Path('/usr/share/applications/open-audio-bridge-installer.desktop')
 AUTOSTART=HOME_DIR/'.config/autostart/open-audio-bridge.desktop'
 LEGACY=HOME_DIR/'.config/wireplumber/wireplumber.conf.d/92-open-audio-bridge.conf'
 SINK='oab_output'
 class BridgeError(RuntimeError):pass
 
 def run(args,check=True,timeout=15):
- try:r=subprocess.run(args,capture_output=True,text=True,timeout=timeout)
+ # pactl 15.99 (Ubuntu/Pop!_OS 22.04) serializes floats with the
+ # locale's decimal separator, breaking JSON in e.g. pt_BR and de_DE.
+ # Set LC_ALL for the subprocess only (an inherited LC_ALL would override
+ # LC_NUMERIC); also keep our dot-decimal volume arguments unambiguous.
+ env=dict(os.environ,LC_ALL='C.UTF-8') if args and Path(args[0]).name=='pactl' else None
+ try:r=subprocess.run(args,capture_output=True,text=True,timeout=timeout,env=env)
  except (OSError,subprocess.TimeoutExpired) as e:raise BridgeError(str(e)) from e
  if check and r.returncode:raise BridgeError((r.stderr or r.stdout or 'Falha no comando').strip())
  return r
@@ -131,7 +137,12 @@ def sink_by_name(name):return next((s for s in sinks() if s['name']==name),None)
 def percent_of(s):
  return min(float(MAX_VOLUME),max(0.,max((v['value']/65536*100 for v in s.get('volume',{}).values()),default=0)))
 def default_sink():return run(['pactl','get-default-sink']).stdout.strip()
-def set_volume(name,p):run(['pactl','set-sink-volume',name,f'{validate_percent(p):.5f}%'])
+def raw_volume_args(percent,balance=(1.,)):
+ # Old pactl interprets a decimal percentage (e.g. 42.00000%) as dB.
+ # Pulse's absolute integer scale is unambiguous on every supported client.
+ p=validate_percent(percent)
+ return [str(round(65536*p*max(0.,min(1.,v))/100)) for v in balance]
+def set_volume(name,p):run(['pactl','set-sink-volume',name,*raw_volume_args(p)])
 def remember_device(s):
  settings=read(SETTINGS,{})
  devices=settings.setdefault('original_devices',{})
@@ -184,6 +195,21 @@ def prerequisites():
 
 def desktop_text(tray=False):
  return '[Desktop Entry]\nType=Application\nName=NolAudio\nComment=Volume confortável e proteção de picos\nExec='+json.dumps(sys.executable)+' '+json.dumps(str(APP/'gui.py'))+(' --tray' if tray else '')+'\nIcon=audio-volume-high\nTerminal=false\nCategories=AudioVideo;Audio;\nStartupNotify=true\n'
+
+def obsolete_menu_shadow():
+ # Runtime updates cannot replace a distro-owned .desktop file. Hide the
+ # recognizable old package shortcut in this account only, never touch a
+ # user-customized override. Both native and compatibility installers snapshot
+ # this path before writing it and restore it on rollback/uninstall.
+ local=DESKTOP.with_name(OLD_PACKAGE_DESKTOP.name)
+ if local.exists() or local.is_symlink():return None
+ try:lines=set(OLD_PACKAGE_DESKTOP.read_text(encoding='utf-8').splitlines())
+ except (OSError,UnicodeError):return None
+ if {'[Desktop Entry]','Type=Application','Exec=/usr/bin/open-audio-bridge'}<=lines and lines & {'Name=Install or update NolAudio','Name=Install or update Open Audio Bridge'}:return local
+ return None
+
+def hide_obsolete_menu(path):
+ if path:atomic(path,'[Desktop Entry]\nType=Application\nName=NolAudio\nExec=/usr/bin/open-audio-bridge\nHidden=true\n')
 
 def install(source=ROOT):
  prerequisites();available=physical_sinks()
@@ -334,8 +360,9 @@ def set_virtual_volume(percent,balance=None):
  if balance is None:
   current=sink_by_name(SINK)
   values=[v['value'] for v in current['volume'].values()] if current else [1,1]
-  maximum=max(values) or 1;balance=[v/maximum for v in values]
- run(['pactl','set-sink-volume',SINK]+[f'{p*max(0,min(1,v)):.5f}%' for v in balance])
+  values=values if any(values) else [1]*len(values)
+  maximum=max(values);balance=[v/maximum for v in values]
+ run(['pactl','set-sink-volume',SINK]+raw_volume_args(p,balance))
 
 def activate_route(settings,target):
  # Never raise hardware gain while a direct stream can still be audible.

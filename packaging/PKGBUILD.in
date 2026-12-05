@@ -46,7 +46,7 @@ for source in sources():
     target.chmod(0o644)
 PY
     install -Dm755 packaging/open-audio-bridge "$pkgdir/usr/bin/open-audio-bridge"
-    install -Dm644 packaging/open-audio-bridge-installer.desktop "$pkgdir/usr/share/applications/open-audio-bridge-installer.desktop"
+    install -Dm644 packaging/open-audio-bridge-installer.desktop "$pkgdir/usr/share/applications/open-audio-bridge.desktop"
     install -Dm644 packaging/README "$pkgdir/usr/share/doc/$pkgname/README"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

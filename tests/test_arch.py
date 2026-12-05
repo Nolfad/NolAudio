@@ -39,7 +39,13 @@ class ArchPackageTests(unittest.TestCase):
             self.assertFalse(list(payload.rglob('*.pyc')))
             self.assertEqual((destination / 'usr/bin/open-audio-bridge').stat().st_mode & 0o777, 0o755)
             self.assertTrue((destination / 'usr/share/licenses/open-audio-bridge-installer/LICENSE').is_file())
-            self.assertTrue((destination / 'usr/share/applications/open-audio-bridge-installer.desktop').is_file())
+            import bridge
+            applications = destination / 'usr/share/applications'
+            self.assertEqual({path.name for path in applications.glob('*.desktop')}, {bridge.DESKTOP.name})
+            desktop = (applications / bridge.DESKTOP.name).read_text()
+            self.assertIn('\nName=NolAudio\n', desktop)
+            self.assertIn('\nName[pt_BR]=NolAudio\n', desktop)
+            self.assertIn('Exec=/usr/bin/open-audio-bridge', desktop)
 
     def test_invalid_version_and_mismatched_archive_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -100,7 +100,7 @@ jobs:
           window = installer['Installer']()
           window.show()
           app.processEvents()
-          assert window.button.text() == 'Instalar e ativar'
+          assert window.button.text() == 'Ativar NolAudio'
           window.close()
           assert not (Path.home() / '.local/share/open-audio-bridge/app').exists()
           print('Instalador gráfico abriu sem ativar ou alterar o áudio.')
@@ -158,13 +158,13 @@ jobs:
           repo = os.environ['GITHUB_REPOSITORY']
           deb_url = f'https://github.com/{repo}/releases/download/v{current}/open-audio-bridge-installer_{current}_all.deb'
           notes += f'\n\n## Instalar com um único arquivo\n\n**[Baixar instalador .deb]({deb_url})** — para Tuxedo/Pop!_OS/Ubuntu/Debian compatíveis.\n\n'
-          notes += 'Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo e instale pelo gerenciador de programas. Depois abra **Instalar ou atualizar NolAudio** no menu e clique em **Instalar e ativar**. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa.\n\n'
+          notes += 'Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo e instale pelo gerenciador de programas. Depois abra **NolAudio** no menu. Na primeira execução, clique em **Ativar NolAudio**; o aplicativo abrirá automaticamente. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa.\n\n'
           notes += 'Exige PipeWire 1.0+ e WirePlumber 0.4+ (modo de compatibilidade); a integração nativa continua exigindo PipeWire 1.6+ e WirePlumber 0.5.15+. O aplicativo funciona e se atualiza na sua conta; o pacote .deb é o instalador, não um repositório APT. Validado em Tuxedo OS/KDE.\n\n'
           arch_name = f'open-audio-bridge-installer-{current}-1-any.pkg.tar.zst'
           arch_url = f'https://github.com/{repo}/releases/download/v{current}/{arch_name}'
-          notes += f'### Arch Linux\n\n**[Baixar pacote Arch]({arch_url})**. Na pasta do download, execute `sudo pacman -U ./{arch_name}`. Depois abra **Instalar ou atualizar NolAudio** no menu e clique em **Instalar e ativar**. Usa PipeWire e WirePlumber; não é compatível com um servidor PulseAudio independente.\n\n'
+          notes += f'### Arch Linux\n\n**[Baixar pacote Arch]({arch_url})**. Na pasta do download, execute `sudo pacman -U ./{arch_name}`. Depois abra **NolAudio** no menu. Na primeira execução, clique em **Ativar NolAudio**; o aplicativo abrirá automaticamente. Usa PipeWire e WirePlumber; não é compatível com um servidor PulseAudio independente.\n\n'
           notes += 'Pacote construído, testado e instalado em ambiente Arch no CI, com abertura da janela do instalador. Reprodução em hardware Arch ainda não foi validada. O aplicativo continua recebendo atualizações pela aba Atualizações; o instalador do pacman não configura um repositório automático. A receita `PKGBUILD` também está disponível para `makepkg -si`; não foi publicada no AUR.\n\n'
-          notes += f'### Alternativa: ZIP\n\nBaixe **open-audio-bridge-{current}.zip**, extraia e abra **Instalar.desktop**. Clique em **Instalar e ativar**. Essa opção instala na sua conta, sem sudo, e exige as dependências já instaladas: Python 3, PyQt5, gcc, cabeçalhos de desenvolvimento da libc, PipeWire 1.0+, WirePlumber 0.4+, pipewire-pulse, pactl e systemd de usuário.\n\n'
+          notes += f'### Alternativa: ZIP\n\nBaixe **open-audio-bridge-{current}.zip**, extraia e abra **Instalar.desktop**. Clique em **Ativar NolAudio**. Essa opção instala na sua conta, sem sudo, e exige as dependências já instaladas: Python 3, PyQt5, gcc, cabeçalhos de desenvolvimento da libc, PipeWire 1.0+, WirePlumber 0.4+, pipewire-pulse, pactl e systemd de usuário.\n\n'
           notes += 'O arquivo SHA256SUMS permite conferir a integridade do .deb, ZIP, pacote Arch e PKGBUILD. Os arquivos automáticos “Source code” do GitHub são para desenvolvimento.\n'
           Path('release-notes.md').write_text(notes, encoding='utf-8')
           PY

@@ -188,9 +188,26 @@ class GuiTests(unittest.TestCase):
     result=json.loads(state.read_text());self.assertEqual(result,{'volume':40.0,'mute':True})
     window.tray.hide();window.deleteLater();app.processEvents()
  def test_installer_cannot_close_mid_operation(self):
-  window=install.Installer();window.show();window.process.start(sys.executable,['-c','import time;time.sleep(.4)']);window.process.waitForStarted(1000)
+  window=install.Installer();window.show();window.process.start(sys.executable,['-c','import sys,time;time.sleep(.4);sys.exit(1)']);window.process.waitForStarted(1000)
   window.close();app.processEvents();self.assertTrue(window.isVisible())
   wait(.6);window.close();app.processEvents();self.assertFalse(window.isVisible());window.deleteLater()
+
+ def test_first_run_activation_opens_main_window_and_closes_setup(self):
+  with tempfile.TemporaryDirectory() as directory:
+   home=Path(directory);stage=home/'package';stage.mkdir()
+   (stage/'bridge.py').write_text('import sys;assert sys.argv[1:]==["install"]')
+   user_app=home/'.local/share/open-audio-bridge/app';user_app.mkdir(parents=True)
+   marker=user_app/'opened';(user_app/'gui.py').write_text('from pathlib import Path;Path(__file__).with_name("opened").touch()')
+   with mock.patch.object(install,'ROOT',stage),mock.patch.dict(os.environ,{'HOME':str(home)}):
+    window=install.Installer();window.show()
+    try:
+     self.assertEqual(window.windowTitle(),'NolAudio')
+     self.assertEqual(window.button.text(),'Ativar NolAudio')
+     window.button.click();deadline=time.monotonic()+3
+     while not marker.exists() and time.monotonic()<deadline:wait(.05)
+     self.assertTrue(marker.exists(),'A configuração de primeira execução não abriu o aplicativo.')
+     self.assertFalse(window.isVisible())
+    finally:window.close();window.deleteLater();app.processEvents()
 
  def test_native_window_cannot_close_during_pending_or_running_change(self):
   window,_=self.native_window()

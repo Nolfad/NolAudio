@@ -115,7 +115,7 @@ def resolved_sink():
 
 def set_volume(value):
  p=b.validate_percent(value);s=resolved_sink();values=raw_levels(s);values=values if any(values) else [1]*len(values);largest=max(values)
- b.run(['pactl','set-sink-volume',s['name']]+[f'{p*v/largest:.5f}%' for v in values])
+ b.run(['pactl','set-sink-volume',s['name']]+b.raw_volume_args(p,[v/largest for v in values]))
 def set_mute(flag):b.run(['pactl','set-sink-mute',resolved_sink()['name'],'1' if flag else '0'])
 
 def status():
@@ -543,7 +543,13 @@ def install(source,preserve_enabled=False,scheduled=False):
  backup=b.STATE.parent/'open-audio-bridge-upgrades'/str(time.time_ns());backup.mkdir(parents=True)
  if b.APP.exists():shutil.copytree(b.APP,backup/'app')
  if b.STATE.exists():shutil.copytree(b.STATE,backup/'state')
- files=list(dict.fromkeys([b.SERVICE,b.DESKTOP,b.AUTOSTART,b.LEGACY,RULE,DROPIN,*PLUGINS.values(),*[Path(p) for p in b.read(BASE,{}).get('files',{})]]))
+ shadow=b.obsolete_menu_shadow()
+ shadow_paths=[shadow] if shadow else []
+ # A legacy-to-native migration can inherit an already managed shadow. Keep
+ # its actual content in the immediate snapshot for failed migration rollback.
+ prior_shadow=b.DESKTOP.with_name(b.OLD_PACKAGE_DESKTOP.name)
+ if managed_legacy and str(prior_shadow) in b.read(b.BASELINE,{}).get('files',{}):shadow_paths.append(prior_shadow)
+ files=list(dict.fromkeys([b.SERVICE,b.DESKTOP,b.AUTOSTART,b.LEGACY,RULE,DROPIN,*PLUGINS.values(),*shadow_paths,*[Path(p) for p in b.read(BASE,{}).get('files',{})]]))
  snap=b.snapshot(files);b.save(backup/'files.json',snap)
  legacy_sink=b.sink_by_name(b.SINK)
  streams=[x['index'] for x in json.loads(b.run(['pactl','-f','json','list','sink-inputs']).stdout) if legacy_sink and x['sink']==legacy_sink['index']]
@@ -574,7 +580,7 @@ def install(source,preserve_enabled=False,scheduled=False):
    # The original virtual service must not be restored by native uninstall.
    b.save(BASE,{'files':snapshots,'volumes':level_snapshot(),'default':default if default!=b.SINK else original.get('default')})
   else:
-   baseline=b.read(BASE);baseline['files'].update({str(path):snap[str(path)] for path in PLUGINS.values() if str(path) not in baseline['files']});b.save(BASE,baseline)
+   baseline=b.read(BASE);baseline['files'].update({str(path):snap[str(path)] for path in (*PLUGINS.values(),*shadow_paths) if str(path) not in baseline['files']});b.save(BASE,baseline)
   # These files are still referenced by live WirePlumber cards. Keep their exact
   # contents and stable installed paths when replacing application code.
   if is_native and (b.APP/'mixer').exists():shutil.copytree(b.APP/'mixer',stage/'mixer')
@@ -588,7 +594,7 @@ def install(source,preserve_enabled=False,scheduled=False):
   b.save(b.SETTINGS,config)
   executable=json.dumps(sys.executable);backend=json.dumps(str(b.APP/'native.py').replace('%','%%'))
   b.atomic(b.SERVICE,'[Unit]\nDescription=Open Audio Bridge native DSP\nAfter=pipewire.service pipewire-pulse.service wireplumber.service\nRequires=pipewire.service\n\n[Service]\nType=simple\nExecStart='+executable+' '+backend+' daemon\nExecStopPost='+executable+' '+backend+' recover\nRestart=on-failure\nRestartSec=1\nTimeoutStopSec=10\n\n[Install]\nWantedBy=default.target\n')
-  b.atomic(b.DESKTOP,b.desktop_text());b.atomic(b.AUTOSTART,b.desktop_text(True))
+  b.atomic(b.DESKTOP,b.desktop_text());b.atomic(b.AUTOSTART,b.desktop_text(True));b.hide_obsolete_menu(shadow)
   b.run(['systemctl','--user','daemon-reload'])
   pid=b.run(['systemctl','--user','show','pipewire','--property=MainPID','--value']).stdout.strip()
   environment=Path('/proc')/pid/'environ'

@@ -221,6 +221,27 @@ class LegacyInstallTests(unittest.TestCase):
         self.enable.assert_not_called()
         self.assertEqual((self.app/'bridge.py').read_text(),'new version')
 
+    def test_upgrade_hides_obsolete_package_menu_without_modifying_system(self):
+        self.make_managed()
+        old=self.root/'system/open-audio-bridge-installer.desktop'
+        original='[Desktop Entry]\nType=Application\nName=Install or update NolAudio\nExec=/usr/bin/open-audio-bridge\n'
+        b.atomic(old,original);shadow=b.DESKTOP.with_name(old.name)
+        with patch.object(b,'OLD_PACKAGE_DESKTOP',old,create=True):legacy.install(self.source,preserve_enabled=True)
+        self.assertTrue(shadow.is_file());self.assertIn('Hidden=true',shadow.read_text())
+        self.assertEqual(old.read_text(),original)
+        files=b.read(b.BASELINE)['files'];self.assertIn(str(shadow),files);self.assertIsNone(files[str(shadow)])
+        b.restore({str(shadow):files[str(shadow)]});self.assertFalse(shadow.exists())
+
+    def test_upgrade_preserves_unrecognized_user_menu_override(self):
+        self.make_managed()
+        old=self.root/'system/open-audio-bridge-installer.desktop';shadow=b.DESKTOP.with_name(old.name)
+        b.atomic(old,'[Desktop Entry]\nType=Application\nName=Install or update NolAudio\nExec=/usr/bin/open-audio-bridge\n')
+        b.atomic(shadow,'[Desktop Entry]\nType=Application\nName=Custom launcher\nExec=custom\n')
+        original=shadow.read_bytes()
+        with patch.object(b,'OLD_PACKAGE_DESKTOP',old,create=True):legacy.install(self.source,preserve_enabled=True)
+        self.assertEqual(shadow.read_bytes(),original)
+        self.assertNotIn(str(shadow),b.read(b.BASELINE)['files'])
+
     def test_failed_update_restores_files_and_preferences(self):
         original=self.make_managed()
         self.setup.side_effect=RuntimeError('updater setup failed')

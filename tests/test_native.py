@@ -25,14 +25,14 @@ class NativeControlTests(unittest.TestCase):
  def test_volume_writes_actual_default_device_not_virtual(self):
   with mock.patch.object(native,'settings',return_value={'target':'default'}), mock.patch.object(native.b,'default_sink',return_value='alsa_output.headset'),mock.patch.object(native.b,'sink_by_name',return_value={'name':'alsa_output.headset','volume':{'L':{'value':40000},'R':{'value':20000}}}),mock.patch.object(native.b,'run') as run:
    native.set_volume(40)
-  self.assertEqual(run.call_args.args[0],['pactl','set-sink-volume','alsa_output.headset','40.00000%','20.00000%'])
+  self.assertEqual(run.call_args.args[0],['pactl','set-sink-volume','alsa_output.headset','26214','13107'])
  def test_foreign_graph_is_not_owned(self):
   self.assertFalse(native.owns_node({'info':{'params':{'Props':[{'params':['other:gain',1]}]}}}))
   self.assertTrue(native.owns_node({'info':{'params':{'Props':[{'params':['oab_native_volume:Curve',1]}]}}}))
  def test_volume_can_leave_zero(self):
   with mock.patch.object(native,'settings',return_value={'target':'default'}),mock.patch.object(native.b,'default_sink',return_value='alsa_output.a'),mock.patch.object(native.b,'sink_by_name',return_value={'name':'alsa_output.a','volume':{'L':{'value':0},'R':{'value':0}}}),mock.patch.object(native.b,'run') as run:
    native.set_volume(25)
-  self.assertEqual(run.call_args.args[0][-2:],['25.00000%','25.00000%'])
+  self.assertEqual(run.call_args.args[0][-2:],['16384','16384'])
  def test_normal_migration_does_not_apply_boost(self):
   self.assertEqual(native.migration_percent('0.2.1','normal',40),40)
   self.assertEqual(native.migration_percent('0.2.1','boost',32),44)

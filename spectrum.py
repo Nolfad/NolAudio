@@ -5,6 +5,7 @@ Audio stays in an anonymous pipe from pw-record to the analyzer; no audio file
 is created. The GUI starts this worker only when it needs the meter.
 """
 import json
+import os
 from pathlib import Path
 import re
 import signal
@@ -38,8 +39,10 @@ def capture_command(target):
 def target_available(target):
     try:
         capture_command(target)
+        # Keep machine-readable JSON valid with old localized pactl clients.
         reply=subprocess.run(['pactl','-f','json','list','sinks'],
-                             capture_output=True,text=True,timeout=3,check=False)
+                             capture_output=True,text=True,timeout=3,check=False,
+                             env=dict(os.environ,LC_ALL='C.UTF-8'))
         if reply.returncode:
             return False
         sinks=json.loads(reply.stdout)

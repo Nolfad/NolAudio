@@ -6,25 +6,21 @@ não modifica contas e não executa serviços durante a instalação pelo dpkg/a
 Não há scripts postinst, prerm, postrm ou .install. Arquitetura: all/any; os plugins nativos
 são compilados pelo instalador na conta do usuário com o gcc instalado.
 
-Abra "Instalar ou atualizar NolAudio" no menu de aplicativos ou execute
-open-audio-bridge.
-Na primeira execução aparece o instalador gráfico. Ao escolher instalar, ele
-instala o aplicativo em ~/.local/share/open-audio-bridge/app e configura o
-PipeWire/WirePlumber apenas na sua conta. O iniciador abre uma instalação
-gerenciada já existente, quando sua versão é igual ou mais recente que
-a versão incluída no pacote. Para uma versão mais antiga, abre o instalador
-gráfico para que você possa migrar para a versão incluída, com suporte a
-atualizações pelo aplicativo. Arquivos órfãos passam pelas verificações de
-propriedade do instalador e não são removidos pelo iniciador.
+Abra "NolAudio" no menu de aplicativos.
+Na primeira execução, escolha "Ativar NolAudio" para preparar o processamento
+PipeWire/WirePlumber na sua conta. O aplicativo será aberto ao terminar. Nenhum
+serviço é iniciado pelo gerenciador de pacotes: isso só acontece na sua sessão.
+Arquivos órfãos passam pelas verificações de propriedade do configurador e não
+são removidos pelo iniciador.
 
-O aplicativo instalado cria ~/.local/share/applications/open-audio-bridge.desktop
-para abrir seu controle. O pacote tem uma entrada separada no menu,
-open-audio-bridge-installer.desktop, que continua acessível mesmo quando uma
-versão antiga do aplicativo pessoal está instalada. As atualizações
-oferecidas dentro do aplicativo atualizam essa instalação pessoal. A versão
-mostrada pelo dpkg/pacman corresponde ao instalador Debian/Arch Linux; pode ser diferente da
-versão do aplicativo em execução. Atualizar este pacote não atualiza nem
-reinstala automaticamente o aplicativo de cada usuário.
+O atalho do pacote e o da instalação pessoal têm o mesmo identificador
+open-audio-bridge.desktop; por isso, aparece uma única entrada NolAudio no menu.
+Nas execuções seguintes, abre-se o aplicativo pessoal. As atualizações são
+oferecidas dentro dele, na aba Atualizações. A versão mostrada pelo dpkg/pacman
+corresponde ao pacote de distribuição, que pode ser diferente da versão do
+aplicativo em execução. Atualizar este pacote não reinstala automaticamente o
+aplicativo de cada usuário. Para preparar explicitamente a versão incluída em
+um pacote mais recente, execute open-audio-bridge no terminal.
 
 Para remover completamente, use primeiro a opção de desinstalação do aplicativo
 em cada conta que o instalou. Ela restaura as configurações anteriores do áudio.

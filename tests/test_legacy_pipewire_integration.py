@@ -4,17 +4,21 @@ Point OAB_LEGACY_PIPEWIRE_ROOT at a directory containing extracted distribution
 packages (usr/bin/pipewire and usr/lib/x86_64-linux-gnu). Test processes use
 private socket/config/state directories and an isolated WirePlumber policy
 with hardware discovery disabled; they never use the desktop audio service. No packages are installed or downloaded.
+Extract the distribution's original pulseaudio-utils and libpulse0 packages into
+the same root to also test localized JSON output from old pactl.
 """
 import json
 import math
 import os
 from pathlib import Path
 import shutil
+import shlex
 import struct
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 import wave
 
 import bridge
@@ -243,13 +247,9 @@ class LegacyPipeWireIntegration(unittest.TestCase):
         self.assertIsNone(policy[0].poll())
         self.assertEqual(self.nodes().keys(), {'Dummy-Driver'}, 'unexpected hardware nodes in isolated graph')
 
-    def test_legacy_wireplumber_target_and_pulse_idle(self):
-        import legacy
-
-        if not shutil.which('pactl'):
-            self.skipTest('pactl is needed for the actual Pulse protocol test')
+    def start_private_pulse(self, physical='alsa_output.oab-test-physical'):
+        """Expose a synthetic physical stereo sink on a private old Pulse server."""
         self.start_old_policy()
-        physical = 'alsa_output.oab-test-physical'
         self.command('pw-cli', 'create-node', 'adapter', '{ factory.name=support.null-audio-sink node.name=' + physical + ' node.description="Fake speakers" media.class=Audio/Sink audio.position=[FL FR] object.linger=true }')
         self.wait(lambda: physical in self.nodes(), 'fake sink did not appear')
         self.wait(lambda: any(item.get('type') == 'PipeWire:Interface:Metadata'
@@ -264,13 +264,83 @@ class LegacyPipeWireIntegration(unittest.TestCase):
         self.write_conf('pulse.conf', pulse_conf)
         self.start('pipewire-pulse', '-c', 'pulse.conf')
         self.wait(pulse_socket.exists, 'private Pulse server did not start')
+        return pulse_socket
+
+    def old_pactl_env(self):
+        """Select the extracted old pactl for actual b.run calls, with a private socket."""
+        if not (self.bin / 'pactl').is_file():
+            self.skipTest('extract pulseaudio-utils and libpulse0 from the legacy distribution')
+        env = dict(self.env)
+        wrappers = self.work / 'client-bin'
+        wrappers.mkdir(exist_ok=True)
+        libs = str(self.libs / 'pulseaudio') + ':' + str(self.libs)
+        # Select old client libraries only inside pactl. Other tools keep their
+        # normal environment; installed binaries and host state are untouched.
+        executable = wrappers / 'pactl'
+        executable.write_text('#!/bin/sh\nexport LD_LIBRARY_PATH=' + shlex.quote(libs) + '\nexec ' +
+                              shlex.quote(str(self.bin / 'pactl')) + ' "$@"\n')
+        executable.chmod(0o700)
+        env['PATH'] = str(wrappers) + os.pathsep + env.get('PATH', os.defpath)
+        env['LC_ALL'] = 'C'
+        return env
+
+    def test_legacy_pactl_json_in_portuguese_locale(self):
+        import legacy
+
+        physical = 'alsa_output.oab-test-physical'
+        if not (self.bin / 'pactl').is_file():
+            self.skipTest('extract pulseaudio-utils and libpulse0 from the legacy distribution')
+        locale_result = subprocess.run(['locale', '-a'], capture_output=True, text=True, check=True)
+        if 'pt_BR.utf8' not in locale_result.stdout.splitlines() and 'pt_BR.UTF-8' not in locale_result.stdout.splitlines():
+            self.skipTest('Portuguese locale pt_BR.UTF-8 must be installed')
+        socket = self.start_private_pulse(physical)
+        env = self.old_pactl_env()
+        env['LC_ALL'] = 'pt_BR.UTF-8'
+        client = str(self.work / 'client-bin' / 'pactl')
+        version = subprocess.check_output([client, '--version'], env=dict(env, LC_ALL='C'), text=True)
+        # The regression applies specifically to pre-16 pactl. Since newer
+        # clients already fixed LC_NUMERIC, they cannot reproduce this failure.
+        if 'pactl 15.' not in version:
+            self.skipTest('old pactl 15.x is needed for the localized JSON regression')
+        raw = subprocess.check_output([client, '--server', 'unix:' + str(socket), '-f', 'json', 'list', 'sinks'], env=env, text=True)
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(raw)
+        self.assertIn('"balance":0,00', raw)
+        # Exercise the real production calls with the same old client and locale;
+        # merely parsing a fixture cannot prove the process locale is corrected.
+        with mock.patch.dict(os.environ, env, clear=True):
+            sinks = bridge.sinks()
+            self.assertIn(physical, [s['name'] for s in sinks])
+            self.assertEqual(os.environ['LC_ALL'], 'pt_BR.UTF-8', 'command must not change the application locale')
+        self.write_conf('filter.conf', legacy.graph_config(self.work / 'lib', physical, 'boost', {}))
+        self.start('pipewire', '-c', 'filter.conf')
+        with mock.patch.dict(os.environ, env, clear=True):
+            stream = self.wait(lambda: legacy.playback_stream(physical), 'could not read old pactl stream in Portuguese locale')
+            self.assertEqual(stream['properties']['target.object'], physical)
+        print('Old pactl 15.x malformed Portuguese JSON reproduced; real bridge sink/stream queries succeed without changing the UI locale.')
+
+    def test_legacy_wireplumber_target_and_pulse_idle(self):
+        import legacy
+
+        if not (self.bin / 'pactl').is_file() and not shutil.which('pactl'):
+            self.skipTest('pactl is needed for the actual Pulse protocol test')
+        physical = 'alsa_output.oab-test-physical'
+        pulse_socket = self.start_private_pulse(physical)
         self.write_conf('filter.conf', legacy.graph_config(self.work / 'lib', physical, 'boost', {}))
         self.start('pipewire', '-c', 'filter.conf')
         self.wait(lambda: 'oab_playback:output_FR' in self.command('pw-link', '-l'), 'old WirePlumber did not autolink filter to physical sink')
 
+        if (self.bin / 'pactl').is_file():
+            pulse_env = self.old_pactl_env()
+        else:
+            # Host client and its libraries must match; do not inherit the
+            # old PipeWire test's library path into this host executable.
+            pulse_env = dict(self.env, LC_ALL='C')
+            pulse_env.pop('LD_LIBRARY_PATH', None)
+
         def pulse(*args):
             # Explicit private server argument in addition to the environment.
-            output = subprocess.run(['pactl', '--server', 'unix:' + str(pulse_socket), *args], env=self.env,
+            output = subprocess.run(['pactl', '--server', 'unix:' + str(pulse_socket), *args], env=pulse_env,
                                     text=True, capture_output=True, timeout=6)
             self.assertEqual(output.returncode, 0, output.stderr)
             return output.stdout

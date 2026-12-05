@@ -142,3 +142,27 @@ class PlaybackStatusTests(unittest.TestCase):
    self.assertFalse(bridge.playback_present({'index':3}))
   with mock.patch.object(bridge,'run',return_value=mock.Mock(stdout='not json')):
    self.assertFalse(bridge.playback_present({'index':3}))
+
+class PactlLocaleTests(unittest.TestCase):
+ def setUp(self):
+  import os
+  temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+  folder=Path(temp.name);pactl=folder/'pactl'
+  # Reproduce pactl 15.99.1's localized numeric serialization independently
+  # of the locale packages available on the CI runner. Actual Pop!_OS
+  # clients emit balance:0,00 and latency:{actual:0,00,...} in pt_BR.
+  template='[{"index":8,"name":"alsa_output.laptop","balance":0%s00,"latency":{"actual":0%s00,"configured":0%s00}}]'
+  pactl.write_text('#!'+sys.executable+'\nimport os\nseparator="." if os.environ.get("LC_ALL", "").startswith("C") else ","\nprint('+repr(template)+' % (separator,separator,separator))\n')
+  pactl.chmod(0o700)
+  env=mock.patch.dict(os.environ,{'PATH':str(folder)+os.pathsep+os.environ.get('PATH',''),'LC_ALL':'pt_BR.UTF-8','LANG':'pt_BR.UTF-8'})
+  env.start();self.addCleanup(env.stop)
+ def test_laptop_sinks_parse_on_comma_decimal_locale(self):
+  import os
+  self.assertEqual(bridge.sinks(),[{'index':8,'name':'alsa_output.laptop','balance':0.,'latency':{'actual':0.,'configured':0.}}])
+  self.assertEqual(os.environ['LC_ALL'],'pt_BR.UTF-8')
+ def test_spectrum_keeps_real_sink_available_on_comma_decimal_locale(self):
+  import spectrum
+  self.assertTrue(spectrum.target_available('alsa_output.laptop'))
+ def test_route_snapshot_keeps_real_sinks_on_comma_decimal_locale(self):
+  import audio_routes
+  self.assertEqual(audio_routes._devices('sink'),{'8':'alsa_output.laptop'})

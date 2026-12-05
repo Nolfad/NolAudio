@@ -100,6 +100,25 @@ class HotUpgradeTests(unittest.TestCase):
   self.assertTrue(self.running);self.assertTrue(native.settings()['enabled'])
   self.assertEqual((self.app/'bridge.py').read_text(),"VERSION='0.6.0'\n")
 
+ def test_upgrade_hides_obsolete_packaged_menu_and_preserves_restore_snapshot(self):
+  old_system=self.root/'system/open-audio-bridge-installer.desktop'
+  original='[Desktop Entry]\nType=Application\nName=Install or update Open Audio Bridge\nExec=/usr/bin/open-audio-bridge\n'
+  native.b.atomic(old_system,original);shadow=native.b.DESKTOP.with_name(old_system.name)
+  with mock.patch.object(native.b,'OLD_PACKAGE_DESKTOP',old_system,create=True):native.install(self.source,preserve_enabled=True)
+  self.assertTrue(shadow.is_file());self.assertIn('Hidden=true',shadow.read_text())
+  self.assertEqual(old_system.read_text(),original)
+  snapshot=native.b.read(native.BASE)['files'];self.assertIn(str(shadow),snapshot);self.assertIsNone(snapshot[str(shadow)])
+  native.b.restore({str(shadow):snapshot[str(shadow)]});self.assertFalse(shadow.exists())
+
+ def test_failed_upgrade_restores_obsolete_menu_visibility(self):
+  old_system=self.root/'system/open-audio-bridge-installer.desktop'
+  native.b.atomic(old_system,'[Desktop Entry]\nType=Application\nName=Install or update NolAudio\nExec=/usr/bin/open-audio-bridge\n')
+  shadow=native.b.DESKTOP.with_name(old_system.name);self.fail_start=True
+  with mock.patch.object(native.b,'OLD_PACKAGE_DESKTOP',old_system,create=True):
+   with self.assertRaisesRegex(native.b.BridgeError,'DSP start failed'):native.install(self.source,preserve_enabled=True)
+  self.assertFalse(shadow.exists())
+  self.assertNotIn(str(shadow),native.b.read(native.BASE)['files'])
+
  def test_managed_upgrade_seeds_live_levels_and_keeps_disconnected_device_history(self):
   path=self.state/'native-volume.json'
   previous=native.native_volume.LevelStore(path,'previous-boot')

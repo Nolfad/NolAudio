@@ -1,3 +1,10 @@
+# 1.1.1 — 05/12/2026
+
+- Corrige a instalação em português e outros idiomas com separador decimal por vírgula: o pactl 15.99 do Pop!_OS 22.04 gerava JSON inválido. As consultas usam um locale independente sem alterar o idioma do sistema.
+- Usa o volume inteiro nativo do PulseAudio/PipeWire, evitando que versões antigas do pactl interpretem porcentagens fracionárias como decibéis. Preserva volume, balanço e mudo; permite voltar a subir o volume a partir de zero.
+- Exibe uma única entrada **NolAudio** no menu de aplicativos. Na primeira execução, **Ativar NolAudio** prepara o processamento e abre o aplicativo automaticamente. Atualizações permanecem dentro do aplicativo.
+- Validação de instalação limpa, ativação, volume, equalizador/nivelador, desativação, reativação e desinstalação com o PipeWire, WirePlumber e pactl originais do Pop!_OS 22.04 em ambiente isolado e locale pt_BR.
+
 # 1.1.0 — 05/12/2026
 
 - **NolAudio** é o novo nome do Open Audio Bridge. O canal de atualização, identificadores dos pacotes e configurações existentes são preservados.
