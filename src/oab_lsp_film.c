@@ -174,37 +174,57 @@ static int configure_modules(Film *p) {
     };
     for (unsigned long i=0;i<sizeof(dp_controls)/sizeof(dp_controls[0]);++i)
         if (!set_control(dp,dp_controls[i].name,dp_controls[i].value)) return 0;
-    if (!optional_control(dp,"Stereo split",0)) return 0;
+    if (!optional_control(dp,"Stereo split",0) ||
+        !optional_control(dp,"Hold time (ms)",0) ||
+        !optional_control(dp,"Dry/Wet balance (%)",100)) return 0;
+    /* LSP 1.2.37 adds pre-mix cross-feeds. Keep external detector and
+     * audio paths independent just like the earlier LADSPA modules. */
+    const char *const pre_mix[] = {"Input to Link mix (G)","Link to Input mix (G)",
+        "Link to Sidechain mix (G)","Input to Sidechain mix (G)",
+        "Sidechain to Input mix (G)","Sidechain to Link mix (G)"};
+    for (unsigned i=0;i<sizeof(pre_mix)/sizeof(pre_mix[0]);++i)
+        if (!optional_control(dp,pre_mix[i],0) || !optional_control(lim,pre_mix[i],0)) return 0;
     /* Curve points are levels (input dBFS -> output dBFS), not fixed
      * compressor makeup boosts. The output levels of the last three points
      * are selected by the existing volume law, below. */
     const double inputs[]={-60.,-42.,-23.,-7.};
     const double outputs[]={-60.,-30.,-20.,-13.};
     char name[64];
+    /* Upstream renamed the four indexed control groups 0..3 -> 1..4
+     * in newer LSP. Select the exact naming scheme once, not aliases
+     * per point (which could silently assign the same control twice). */
+    unsigned base = find_port(dp,"Point enable 0",LADSPA_PORT_INPUT|LADSPA_PORT_CONTROL)>=0?0:1;
     for (unsigned i=0;i<4;++i) {
-        snprintf(name,sizeof(name),"Point enable %u",i);
+        unsigned point=i+base;
+        snprintf(name,sizeof(name),"Point enable %u",point);
         if (!set_control(dp,name,1)) return 0;
-        snprintf(name,sizeof(name),"Threshold %u (G)",i);
+        snprintf(name,sizeof(name),"Threshold %u (G)",point);
         if (!set_control(dp,name,(float)db_gain(inputs[i]))) return 0;
-        snprintf(name,sizeof(name),"Gain %u (G)",i);
+        snprintf(name,sizeof(name),"Gain %u (G)",point);
         if (!set_control(dp,name,(float)db_gain(outputs[i]))) return 0;
         int ix=find_port(dp,name,LADSPA_PORT_INPUT|LADSPA_PORT_CONTROL);
         if (i) p->dp_gain[i-1]=(unsigned long)ix;
-        snprintf(name,sizeof(name),"Knee %u (G)",i);
+        snprintf(name,sizeof(name),"Knee %u (G)",point);
         if (!set_control(dp,name,(float)db_gain(-2))) return 0;
-        snprintf(name,sizeof(name),"Attack enable %u",i);
+        snprintf(name,sizeof(name),"Attack enable %u",point);
         if (!set_control(dp,name,0)) return 0;
-        snprintf(name,sizeof(name),"Release enable %u",i);
+        snprintf(name,sizeof(name),"Release enable %u",point);
         if (!set_control(dp,name,0)) return 0;
     }
     const struct {const char *name;float value;} lim_controls[]={
         {"Bypass",0},{"Input gain (G)",1},{"Output gain (G)",1},{"Sidechain preamp (G)",1},
         {"Automatic level regulation",0},{"Operating mode",0},{"Threshold (G)",.8f},
-        {"Knee (G)",1},{"Gain boost",0},{"Lookahead (ms)",8},{"Attack time (ms)",3},
+        {"Gain boost",0},{"Lookahead (ms)",8},{"Attack time (ms)",3},
         {"Release time (ms)",20},{"Oversampling",6},{"Dithering",0},{"Stereo linking (%)",100}
     };
     for (unsigned long i=0;i<sizeof(lim_controls)/sizeof(lim_controls[0]);++i)
         if (!set_control(lim,lim_controls[i].name,lim_controls[i].value)) return 0;
+    /* Limiter 1.2.37 distinguishes knee level from ALR knee smoothing.
+     * Its former Knee (G) control maps exactly to Knee level (G).
+     * Automatic level regulation is disabled, as before. */
+    const char *knee=find_port(lim,"Knee (G)",LADSPA_PORT_INPUT|LADSPA_PORT_CONTROL)>=0?
+        "Knee (G)":"Knee level (G)";
+    if (!set_control(lim,knee,1) || !optional_control(lim,"Sidechain type",0)) return 0;
     p->dp_outgain=(unsigned long)find_port(dp,"Output gain (G)",LADSPA_PORT_INPUT|LADSPA_PORT_CONTROL);
     p->lim_threshold=(unsigned long)find_port(lim,"Threshold (G)",LADSPA_PORT_INPUT|LADSPA_PORT_CONTROL);
     return 1;

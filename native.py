@@ -507,6 +507,10 @@ def compatibility_migration_levels(virtual,physical,curve):
   volumes.append(round(p*65536/100))
  return {'volume':volumes,'mute':bool(virtual['mute'] or physical['mute'])}
 
+def plugin_sources(app):
+ # Installed native paths use a versioned name independent of the build artifact.
+ return {target:Path(app)/'lib'/('liboab_lsp_film.so' if stem=='film' else f'liboab_{stem}.so') for stem,target in PLUGINS.items()}
+
 def install_plugin(source,target):
  # Never truncate a library that the audio server may still have mapped.
  b.atomic(target,source.read_bytes(),source.stat().st_mode&0o777)
@@ -541,6 +545,10 @@ def install(source,preserve_enabled=False,scheduled=False):
  stage=b.APP.with_name('app.native-staging');shutil.rmtree(stage,ignore_errors=True)
  shutil.copytree(source,stage,ignore=shutil.ignore_patterns('.git','dist','lib','__pycache__','mixer','docs'))
  b.compile_plugins(stage)
+ missing=[str(path) for path in plugin_sources(stage).values() if not path.is_file()]
+ if missing:
+  shutil.rmtree(stage,ignore_errors=True)
+  raise b.BridgeError('Build incompleto; áudio preservado: '+', '.join(missing))
  backup=b.STATE.parent/'open-audio-bridge-upgrades'/str(time.time_ns());backup.mkdir(parents=True)
  if b.APP.exists():shutil.copytree(b.APP,backup/'app')
  if b.STATE.exists():shutil.copytree(b.STATE,backup/'state')
@@ -587,7 +595,7 @@ def install(source,preserve_enabled=False,scheduled=False):
   if is_native and (b.APP/'mixer').exists():shutil.copytree(b.APP/'mixer',stage/'mixer')
   if b.APP.exists():shutil.rmtree(b.APP)
   stage.rename(b.APP)
-  for stem,path in PLUGINS.items():install_plugin(b.APP/f'lib/liboab_{stem}.so',path)
+  for target,artifact in plugin_sources(b.APP).items():install_plugin(artifact,target)
   paths=f'{b.HOME_DIR}/.ladspa:/usr/lib64/ladspa:/usr/lib/ladspa:/usr/lib/x86_64-linux-gnu'
   b.atomic(DROPIN,'# Managed by Open Audio Bridge native\n[Service]\nEnvironment="LADSPA_PATH='+paths+'"\n')
   selected=before.get('target','default') if is_native or managed_legacy else 'default'
