@@ -2,7 +2,7 @@
 """Open Audio Bridge desktop lifecycle and PipeWire graph. No root required."""
 from pathlib import Path
 import argparse,base64,fcntl,json,math,os,shutil,signal,subprocess,sys,time,tempfile
-VERSION='1.1.1'
+VERSION='1.1.2'
 MAX_VOLUME=150
 ROOT=Path(__file__).resolve().parent
 HOME_DIR=Path.home()
@@ -102,11 +102,11 @@ def make_graph(lib,curve='boost',sound_config=None):
  tone_filters=sound.filters(controls)
  if tone_filters:
   append({'type':'builtin','name':'tone','label':'param_eq','config':{'filters':tone_filters}},['tone:In 1','tone:In 2'],['tone:Out 1','tone:Out 2'])
- if controls['leveling']:
-  # An independent, linked stereo dynamics stage, after timbre processing
-  # and before the existing adaptive volume and true-peak protection.
-  append({'type':'ladspa','name':'leveler','plugin':str(lib/'liboab_music.so'),'label':'oab_music_enhance','control':{'Mode':3.,'Width (%)':0.}},['leveler:Input L','leveler:Input R'],['leveler:Output L','leveler:Output R'])
- append({'type':'ladspa','name':'volume','plugin':str(lib/'liboab_clean.so'),'label':'oab_clean_gain','control':{'Volume L':0.,'Volume R':0.,'Curve':1. if curve=='boost' else 0.,'Drive (dB)':controls['drive_db'],'Ceiling (dB)':-1.2}},['volume:Input L','volume:Input R'],['volume:Output L','volume:Output R'])
+ # One coordinated audio stage: dialogue estimation, dynamic level and
+ # final peak protection share the same processing instance.
+ label='oab_clean_gain'
+ if controls['leveling']:label='oab_leveling_dialogue_gain' if controls['dialogue_focus'] else 'oab_leveling_gain'
+ append({'type':'ladspa','name':'volume','plugin':str(lib/'liboab_clean.so'),'label':label,'control':{'Volume L':0.,'Volume R':0.,'Curve':1. if curve=='boost' else 0.,'Drive (dB)':controls['drive_db'],'Ceiling (dB)':-1.2}},['volume:Input L','volume:Input R'],['volume:Output L','volume:Output R'])
  return {'nodes':nodes,'links':links,'inputs':inputs,'outputs':previous,'capture.volumes':[{'control':'volume:Volume '+c,'min':0.,'max':1.,'scale':'cubic'} for c in ['L','R']]}
 
 def make_config(lib,target,curve,percent):

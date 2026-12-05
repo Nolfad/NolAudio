@@ -52,6 +52,14 @@ class GuiTests(unittest.TestCase):
   window.leveling.setChecked(False);wait(.65);self.assertFalse(json.loads(state.read_text())['sound']['leveling']);self.assertEqual(json.loads(state.read_text())['sound']['preset'],'movie')
   index=window.eq_preset.findData('music');window.eq_preset.setCurrentIndex(index);window.eq_preset.activated.emit(index);wait(.65);self.assertFalse(window.leveling.isChecked())
   index=window.eq_preset.findData('movie');window.eq_preset.setCurrentIndex(index);window.eq_preset.activated.emit(index);wait(.65);self.assertTrue(window.leveling.isChecked())
+ def test_dialogue_focus_defaults_on_with_leveling_and_can_be_disabled_separately(self):
+  window,state=self.native_window(sound={'eq_enabled':True,'preset':'rock'})
+  self.assertTrue(window.dialogue_focus.isChecked());self.assertFalse(window.dialogue_focus.isEnabled())
+  window.leveling.setChecked(True);wait(.65);self.assertTrue(window.dialogue_focus.isEnabled())
+  self.assertTrue(json.loads(state.read_text())['sound']['dialogue_focus'])
+  window.dialogue_focus.setChecked(False);wait(.65)
+  saved=json.loads(state.read_text())['sound'];self.assertTrue(saved['leveling']);self.assertFalse(saved['dialogue_focus'])
+  window.leveling.setChecked(False);wait(.65);self.assertFalse(window.dialogue_focus.isEnabled())
  def test_legacy_status_explains_virtual_output(self):
   window,_=self.native_window(routing='legacy',resolved_target='oab_output',resolved_description='Alto-falantes',hardware_mute=True)
   self.assertEqual(window.windowTitle(),'NolAudio')

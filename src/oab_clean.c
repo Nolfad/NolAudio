@@ -3,10 +3,13 @@
  * The volume law sets a maximum requested gain, while a perceptual peak
  * budget preserves the volume progression of material with little headroom.
  * One broadband gain envelope is applied to delayed, otherwise unchanged PCM.
- * There is no compressor or audio-path EQ here, and no per-band rescaling.
+ * The original descriptor has no compressor. The optional leveler descriptor
+ * is a stereo-linked, slow RMS gain rider integrated into that same peak
+ * envelope. There is no audio-path EQ or per-band rescaling in either mode.
  * All workspaces and 4x interpolator coefficients are created on instantiate.
  */
 #include "mini_ladspa.h"
+#include "dialogue_core.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +18,8 @@
 #define TAPS 64
 #define CENTER 31
 #define PHASES 3
+#define LEVELING_ID 795419
+#define LEVELING_DIALOGUE_ID 795421
 
 enum { IN_L, IN_R, OUT_L, OUT_R, VOL_L, VOL_R, CURVE, DRIVE, CEILING, PORTS };
 typedef struct {
@@ -26,6 +31,11 @@ typedef struct {
     float *audio[2];
     double *gain_window;
     double gain_sum, peak, decay, balance[2], balance_step;
+    int leveling;
+    OabDialogue *dialogue;
+    double level_power, fast_power, level_gain, level_target;
+    double meter_attack, meter_release, fast_meter_coeff, scene_meter_release, level_attack, level_release, scene_gain_release;
+    unsigned long level_interval, level_tick, scene_samples, scene_recovery;
 } Clean;
 
 static double clamp(double x, double low, double high, double invalid) {
@@ -36,22 +46,42 @@ static double db_gain(double db) { return pow(10., db/20.); }
 static void cleanup(LADSPA_Handle h) {
     Clean *p = h;
     if (!p) return;
-    free(p->audio[0]); free(p->audio[1]); free(p->gain_window); free(p);
+    free(p->audio[0]); free(p->audio[1]); free(p->gain_window);
+    oab_dialogue_free(p->dialogue); free(p);
 }
 static LADSPA_Handle create(const LADSPA_Descriptor *d, unsigned long rate) {
-    (void)d;
     if (rate < 8000 || rate > 768000) return NULL;
     Clean *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
-    /* The 4 ms finite gain ramp must complete before its detected peak
-     * reaches the output. The interpolator estimates a signal 31 samples in
-     * the past: add its delay, plus a further 2 ms of safety/lookahead. */
-    p->ramp = (unsigned long)ceil(.004 * rate);
+    p->leveling = d && (d->UniqueID == LEVELING_ID || d->UniqueID == LEVELING_DIALOGUE_ID);
+    if (d && d->UniqueID == LEVELING_DIALOGUE_ID) {
+        p->dialogue = oab_dialogue_create(rate);
+        if (!p->dialogue) { cleanup(p); return NULL; }
+    }
+    /* A finite gain ramp must complete before its detected peak reaches the
+     * output. The original path's 4 ms is unchanged; leveling needs a gentler
+     * 12 ms ramp when high dialogue gain precedes a sharp effect. The
+     * interpolator estimates 31 samples in the past: add its delay plus a
+     * further 2 ms of safety/lookahead. */
+    p->ramp = (unsigned long)ceil((p->leveling ? .012 : .004) * rate);
     p->delay = p->ramp + (unsigned long)ceil(.002 * rate) + CENTER + 2;
     /* Hold across rhythm transients, then release over musical phrases rather
      * than restoring gain between individual drums. */
-    p->hold_samples = (unsigned long)ceil(.300 * rate);
-    p->decay = exp(-1. / (4.0 * rate));
+    /* The film leveler must not retain a previous scene's peak for seconds.
+     * Give its lookahead protection a shorter hold/release than the music
+     * path, while preserving the original music path exactly. */
+    p->hold_samples = (unsigned long)ceil((p->leveling ? .050 : .300) * rate);
+    p->decay = exp(-1. / ((p->leveling ? .130 : 4.0) * rate));
+    p->meter_attack = -expm1(-1. / (.100 * rate));
+    p->meter_release = -expm1(-1. / (.220 * rate));
+    p->fast_meter_coeff = -expm1(-1. / (.025 * rate));
+    p->scene_meter_release = -expm1(-1. / (.035 * rate));
+    p->scene_gain_release = -expm1(-1. / (.130 * rate));
+    p->scene_samples = (unsigned long)ceil(.45 * rate);
+    p->level_attack = -expm1(-1. / (.055 * rate));
+    p->level_release = -expm1(-1. / (.300 * rate));
+    p->level_interval = rate / 1000;
+    p->level_gain = p->level_target = 1.;
     p->silence_samples = 2 * rate;
     p->balance_step = 1. - exp(-1. / (.010 * rate));
     p->audio[0] = calloc(p->delay, sizeof(float));
@@ -83,12 +113,14 @@ static void connect(LADSPA_Handle h, unsigned long n, LADSPA_Data *data) {
 static void activate(LADSPA_Handle h) {
     Clean *p=h;
     if (!p) return;
+    if (p->dialogue) oab_dialogue_activate(p->dialogue);
     memset(p->history,0,sizeof(p->history));
     memset(p->audio[0],0,p->delay*sizeof(float));
     memset(p->audio[1],0,p->delay*sizeof(float));
     memset(p->gain_window,0,p->ramp*sizeof(double));
     p->delay_pos=p->ramp_pos=p->history_pos=p->hold=p->silent=0;
     p->gain_sum=p->peak=p->balance[0]=p->balance[1]=0.;
+    p->level_power=p->fast_power=0.; p->level_gain=p->level_target=1.; p->level_tick=p->scene_recovery=0;
 }
 static double true_peak(Clean *p, float l, float r) {
     const unsigned pos=p->history_pos;
@@ -107,6 +139,59 @@ static double true_peak(Clean *p, float l, float r) {
         peak=fmax(peak,fmax(fabs(a),fabs(b)));
     }
     return peak;
+}
+/* Quadratic knee between a zero contribution and the positive half-wave.
+ * This avoids an abrupt change of slope as a phrase crosses a threshold. */
+static double soft_positive(double value, double knee) {
+    if (value <= -knee) return 0.;
+    if (value >= knee) return value;
+    double x=value+knee;
+    return x*x/(4.*knee);
+}
+
+/* Stereo-linked gain rider. The average follows phrases, not individual
+ * samples or syllables. Raise quiet active content, keep ordinary material
+ * near its original gain, and temper genuinely loud sustained effects.
+ * Extremely low steady signals are not lifted. A single downstream gain
+ * window handles this target and peak protection together, so a transient
+ * cannot hard-step gain in the other channel or trigger a second limiter. */
+static double update_level_gain(Clean *p, float l, float r, double requested, double budget) {
+    double power=.5*((double)l*l+(double)r*r);
+    p->fast_power+=p->fast_meter_coeff*(power-p->fast_power);
+    if (p->fast_power<1e-36) p->fast_power=0.;
+    /* When a genuinely loud scene ends, a second meter can identify its
+     * sustained collapse rather than waiting seconds for the phrase meter.
+     * This path cannot trigger during a normal quiet conversation. */
+    if (p->level_power>.02 && p->fast_power<p->level_power*.08)
+        p->scene_recovery=p->scene_samples;
+    double coeff=power>p->level_power?p->meter_attack:
+        p->scene_recovery?p->scene_meter_release:p->meter_release;
+    p->level_power+=coeff*(power-p->level_power);
+    if (p->level_power<1e-36) p->level_power=0.;
+    if (!p->level_tick) {
+        double db=10.*log10(fmax(1e-36,p->level_power));
+        double noise_gate=fmin(1.,fmax(0.,(db+64.)/14.));
+        noise_gate=noise_gate*noise_gate*(3.-2.*noise_gate);
+        double up=fmin(12.,.80*soft_positive(-23.-db,4.))*noise_gate;
+        double down=fmin(5.,.70*soft_positive(db+17.5,3.));
+        p->level_target=db_gain(up-down);
+        /* At high master volumes, the ordinary requested gain may already
+         * make a low-crest signal loud enough. Bound only *extra* gain to an
+         * RMS goal below the true-peak budget; never attenuate ordinary gain
+         * to meet that goal. Quiet voices keep normal crest-factor headroom
+         * and low-volume listening still gets the intended uplift. */
+        if (p->level_target>1. && requested>0. && p->level_power>1e-36) {
+            double comfortable=.40*budget/(requested*sqrt(p->level_power));
+            p->level_target=fmin(p->level_target,fmax(1.,comfortable));
+        }
+        p->level_tick=p->level_interval;
+    }
+    --p->level_tick;
+    double smoothing=p->level_target<p->level_gain?p->level_attack:
+        p->scene_recovery?p->scene_gain_release:p->level_release;
+    if (p->scene_recovery) --p->scene_recovery;
+    p->level_gain+=smoothing*(p->level_target-p->level_gain);
+    return p->level_gain;
 }
 static void process(LADSPA_Handle h, unsigned long count) {
     Clean *p=h;
@@ -138,6 +223,9 @@ static void process(LADSPA_Handle h, unsigned long count) {
         float x=p->port[IN_L][i], y=p->port[IN_R][i];
         if (!isfinite(x)) x=0.f;
         if (!isfinite(y)) y=0.f;
+        /* Dialogue estimation and selective masking precede the same loudness
+         * detector and peak envelope; no separate stage can clamp the gain. */
+        if (p->dialogue) oab_dialogue_process(p->dialogue,x,y,&x,&y);
         double peak=true_peak(p,x,y);
         /* A new listening session may be quiet after a genuinely silent gap.
          * Never reset on an ordinary quiet phrase: both channels must remain
@@ -157,7 +245,17 @@ static void process(LADSPA_Handle h, unsigned long count) {
             p->peak=fmax(peak,p->peak*p->decay);
             if (p->peak<1e-20) p->peak=0.;
         }
-        double desired=p->peak>0.?fmin(requested,budget/p->peak):requested;
+        double desired;
+        if (p->leveling) {
+            double level_gain=update_level_gain(p,x,y,requested,budget);
+            double demand=requested*level_gain;
+            /* For upward riding, the original volume-dependent peak budget
+             * is still the ceiling. When scenes really are loud, trim that
+             * budget smoothly as well: otherwise already-limited explosions
+             * at high master volume would never become any quieter. */
+            double limit=budget*fmin(1.,level_gain);
+            desired=p->peak>0.?fmin(demand,limit/p->peak):demand;
+        } else desired=p->peak>0.?fmin(requested,budget/p->peak):requested;
         sum+=desired-p->gain_window[gpos];
         p->gain_window[gpos]=desired;
         if (++gpos==p->ramp) gpos=0;
@@ -193,6 +291,12 @@ static const LADSPA_PortRangeHint hints[PORTS]={{0,0,0},{0,0,0},{0,0,0},{0,0,0},
 static const LADSPA_Descriptor descriptor={795417,"oab_clean_gain",LADSPA_PROPERTY_HARD_RT_CAPABLE,
     "Open Audio Bridge adaptive clean gain","Open Audio Bridge project","MIT",PORTS,
     descriptors,names,hints,NULL,create,connect,activate,process,NULL,NULL,NULL,cleanup};
+static const LADSPA_Descriptor leveling_descriptor={LEVELING_ID,"oab_leveling_gain",LADSPA_PROPERTY_HARD_RT_CAPABLE,
+    "Open Audio Bridge integrated volume leveling","Open Audio Bridge project","MIT",PORTS,
+    descriptors,names,hints,NULL,create,connect,activate,process,NULL,NULL,NULL,cleanup};
+static const LADSPA_Descriptor dialogue_leveling_descriptor={LEVELING_DIALOGUE_ID,"oab_leveling_dialogue_gain",LADSPA_PROPERTY_HARD_RT_CAPABLE,
+    "NolAudio coordinated dialogue and volume leveling","Open Audio Bridge project","MIT",PORTS,
+    descriptors,names,hints,NULL,create,connect,activate,process,NULL,NULL,NULL,cleanup};
 const LADSPA_Descriptor *ladspa_descriptor(unsigned long i) {
-    return i==0?&descriptor:NULL;
+    return i==0?&descriptor:i==1?&leveling_descriptor:i==2?&dialogue_leveling_descriptor:NULL;
 }

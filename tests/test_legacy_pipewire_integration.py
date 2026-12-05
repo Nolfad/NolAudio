@@ -130,7 +130,7 @@ class LegacyPipeWireIntegration(unittest.TestCase):
         self.command('pw-cli', 'set-param', str(node), 'PortConfig',
                      f'{{ direction={direction} mode=dsp monitor=false control=false format={{ mediaType=audio mediaSubtype=raw format=F32P rate=48000 channels=2 position=[FL FR] }} }}')
 
-    def measure(self, capture, playback, fraction, mute, sequence):
+    def capture_pcm(self, capture, playback, fraction, mute, sequence, source_pcm, seconds):
         capture_id = self.nodes()[capture]
         value = fraction ** 3
         self.command('pw-cli', 'set-param', str(capture_id), 'Props',
@@ -142,9 +142,7 @@ class LegacyPipeWireIntegration(unittest.TestCase):
             stream.setnchannels(2)
             stream.setsampwidth(2)
             stream.setframerate(48000)
-            stream.writeframes(b''.join(struct.pack('<hh', amplitude, amplitude)
-                                        for i in range(48000)
-                                        for amplitude in [int(300 * math.sin(2 * math.pi * 1000 * i / 48000))]))
+            stream.writeframes(source_pcm)
         rec = self.work / f'record{sequence}.wav'
         player = f'oab-test-player-{sequence}'
         recorder = f'oab-test-recorder-{sequence}'
@@ -160,7 +158,7 @@ class LegacyPipeWireIntegration(unittest.TestCase):
                 self.command('pw-link', f'{playback}:capture_{channel}', f'{recorder}:input_{channel}')
             for channel in ('FL', 'FR'):
                 self.command('pw-link', f'{player}:output_{channel}', f'{capture}:playback_{channel}')
-            playback_process[0].wait(timeout=6)
+            playback_process[0].wait(timeout=seconds + 5)
             self.assertEqual(playback_process[0].returncode, 0)
             time.sleep(.2)
         finally:
@@ -169,6 +167,13 @@ class LegacyPipeWireIntegration(unittest.TestCase):
         with wave.open(str(rec), 'rb') as stream:
             frames = stream.readframes(stream.getnframes())
             self.assertGreater(stream.getnframes(), 24000, 'did not record real audio frames')
+        return frames
+
+    def measure(self, capture, playback, fraction, mute, sequence):
+        source_pcm = b''.join(struct.pack('<hh', amplitude, amplitude)
+                              for i in range(48000)
+                              for amplitude in [int(300 * math.sin(2 * math.pi * 1000 * i / 48000))])
+        frames = self.capture_pcm(capture, playback, fraction, mute, sequence, source_pcm, 1)
         return max((abs(v[0]) for v in struct.iter_unpack('<h', frames)), default=0)
 
     def test_legacy_filter_chain_real_audio(self):
@@ -181,9 +186,10 @@ class LegacyPipeWireIntegration(unittest.TestCase):
         })
         module = next(item for item in config['context.modules'] if item['name'] == 'libpipewire-module-filter-chain')
         graph = module['args']['filter.graph']
-        leveler = next((node for node in graph['nodes'] if node['name'] == 'leveler'), None)
-        self.assertIsNotNone(leveler, 'independent leveler missing from legacy graph')
-        self.assertEqual(leveler['control']['Mode'], 3)
+        leveler = next((node for node in graph['nodes'] if node['name'] == 'volume'), None)
+        self.assertIsNotNone(leveler, 'leveling + peak protection stage missing from legacy graph')
+        self.assertEqual(leveler['label'], 'oab_leveling_dialogue_gain')
+        self.assertFalse(any(node['name'] in ('leveler','dialogue') for node in graph['nodes']), 'separate level/detection stages must not return')
         self.assertTrue(any(node['name'] == 'music' for node in graph['nodes']), 'leveler replaced music profile')
         self.assertTrue(any(node['label'] == 'bq_peaking' for node in graph['nodes']), 'leveler replaced equalizer')
         capture = module['args']['capture.props']['node.name']
@@ -207,6 +213,73 @@ class LegacyPipeWireIntegration(unittest.TestCase):
         self.assertLess(loud / quiet, 6.0, 'unexpected extra attenuation or gain')
         self.assertLessEqual(muted, 1, 'mute did not silence processed audio')
         print(f'Legacy PipeWire PCM peak: 40%={quiet}, 80%={loud}, muted={muted}')
+
+    def test_legacy_leveling_recovers_dialogue_between_real_pcm_impacts(self):
+        """Pass a movie-like sequence through the actual old PipeWire graph.
+
+        Quiet syllabic speech is present in both channels; bass impacts enter
+        only in the right channel once a second. This exposes shared-gain
+        pumping: 1.1.1 loses ~27 dB of left-channel dialogue on each impact
+        and does not restore its level even 3 seconds after the last one.
+        """
+        import legacy
+
+        config = legacy.graph_config(self.work / 'lib', 'alsa_output.oab-test-physical', 'boost', {
+            'drive_db': 18, 'eq_enabled': False, 'leveling': True, 'dialogue_focus': True,
+        })
+        module = config['context.modules'][-1]['args']
+        capture = module['capture.props']['node.name']
+        playback = module['playback.props']['node.name']
+        module['playback.props'].update({'media.class': 'Audio/Source', 'node.autoconnect': False})
+        module['playback.props'].pop('target.object', None)
+        module['playback.props'].pop('node.passive', None)
+        self.write_conf('filter.conf', config)
+        self.start('pipewire', '-c', 'filter.conf')
+        nodes = self.wait(lambda: (names if {capture, playback} <= names.keys() else None)
+                          if (names := self.nodes()) else None, 'legacy filter graph did not start')
+        self.setup_ports(nodes[capture], 'Input')
+        self.setup_ports(nodes[playback], 'Output')
+
+        def scene(t):
+            if t < 1 or t > 11:
+                return (0, 0)
+            base = .026 * (.6 + .4 * math.sin(2 * math.pi * 2.7 * t) ** 2)
+            voice = base * (.5 * math.sin(2 * math.pi * 180 * t) +
+                            .3 * math.sin(2 * math.pi * 730 * t) +
+                            .2 * math.sin(2 * math.pi * 1850 * t))
+            right = voice
+            if 4 < t < 8:
+                phase = (t - 4) % 1
+                envelope = math.exp(-phase / .08) * min(1, phase / .004)
+                right += .86 * envelope * (.6 * math.sin(2 * math.pi * 58 * t) +
+                                             .4 * math.sin(2 * math.pi * 1231 * t))
+            return voice, right
+
+        source = b''.join(struct.pack('<hh', *(int(max(-1, min(1, x)) * 32767)
+                                             for x in scene(i / 48000)))
+                          for i in range(12 * 48000))
+        pcm = self.capture_pcm(capture, playback, .8, False, 'movie-scene', source, 12)
+        left = [l for l, _ in struct.iter_unpack('<hh', pcm)]
+        start = next((i for i, x in enumerate(left) if abs(x) > 10), None)
+        self.assertIsNotNone(start, 'did not capture the dialogue')
+        self.assertGreaterEqual(len(left) - start, 10 * 48000, 'truncated movie scene')
+
+        def window_db(index):
+            window = left[start + index * 24000:start + (index + 1) * 24000]
+            mean_square = sum((x / 32768) ** 2 for x in window) / len(window)
+            return 10 * math.log10(max(1e-20, mean_square))
+
+        levels = [window_db(i) for i in range(20)]
+        typical = sum(levels[1:6]) / 5
+        # Audible, repeatable, and promptly recovered dialogue. In 1.1.1
+        # the left channel drops ~27 dB and remains 9–14 dB quieter after.
+        self.assertGreater(typical, -20, 'dialogue collapsed at the listening volume')
+        self.assertGreater(min(levels[6:14]), typical - 18, 'excessive shared-gain pumping during effects')
+        self.assertGreater(min(levels[15:20]), typical - 3, 'dialogue still suppressed after the final effect')
+        self.assertLess(max(levels[15:20]), typical + 3, 'recovery overshot the dialogue level')
+        peak = max(abs(x) for x, in struct.iter_unpack('<h', pcm)) / 32768
+        self.assertLessEqual(peak, .65, 'unexpected gain beyond the 80% peak budget')
+        print('Legacy movie PCM left dialogue windows (dBFS):', [round(x, 1) for x in levels])
 
     def start_old_policy(self):
         """Run the extracted WP 0.4 policy, without any hardware discovery."""

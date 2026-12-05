@@ -65,11 +65,12 @@ class LegacyGraphTests(unittest.TestCase):
                            {'eq_enabled':True,'preset':'movie','music_mode':'warm','leveling':True})
         nodes={x['name']:x for x in graph['nodes']}
         self.assertEqual(nodes['music']['control']['Mode'],1.)
-        self.assertEqual(nodes['leveler']['control'],{'Mode':3.,'Width (%)':0.})
+        self.assertEqual(nodes['volume']['label'],'oab_leveling_dialogue_gain')
+        self.assertNotIn('leveler',nodes)
+        self.assertNotIn('dialogue',nodes)
         self.assertNotIn('tone',nodes)
         for channel in ('L','R'):
-            self.assertTrue(any(x['output'].startswith('compat_eq_') and x['input']=='leveler:Input '+channel for x in graph['links']))
-            self.assertIn({'output':'leveler:Output '+channel,'input':'volume:Input '+channel},graph['links'])
+            self.assertTrue(any(x['output'].startswith('compat_eq_') and x['input']=='volume:Input '+channel for x in graph['links']))
         self.assertEqual(graph['outputs'],['volume:Output L','volume:Output R'])
 
 

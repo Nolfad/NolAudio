@@ -200,6 +200,7 @@ class Window(W.QMainWindow):
   self.sound_state=sound.normalize();page=W.QWidget();self.eq_page=page;layout=W.QVBoxLayout(page);layout.setSpacing(16)
   self.eq_enabled=W.QCheckBox('Ativar equalizador de timbre');layout.addWidget(self.eq_enabled)
   self.leveling=W.QCheckBox('Nivelar volume automaticamente');self.leveling.setToolTip('Aumenta trechos baixos e reduz efeitos fortes. Funciona com qualquer preset, mesmo sem equalização. Ativo por padrão ao selecionar Filme.');layout.addWidget(self.leveling)
+  self.dialogue_focus=W.QCheckBox('Priorizar diálogos sobre a trilha estéreo');self.dialogue_focus.setToolTip('Prioriza a fala central e reduz a competição da trilha estéreo. Funciona junto ao nivelador; não isola perfeitamente vozes já misturadas à música.');layout.addWidget(self.dialogue_focus)
   row=W.QFormLayout();self.eq_preset=W.QComboBox()
   for key,(label,_) in sound.PRESETS.items():self.eq_preset.addItem(label,key)
   self.eq_preset.addItem('Personalizado','custom');row.addRow('Preset',self.eq_preset);layout.addLayout(row)
@@ -214,7 +215,7 @@ class Window(W.QMainWindow):
   layout.addLayout(bars)
   meter_note=W.QLabel('Faixas coloridas: energia do áudio (−80 a 0 dBFS) · Cursores: ganho em dB');meter_note.setWordWrap(True);layout.addWidget(meter_note)
   note=W.QLabel('Bandas em Hz · ajuste de −6 a +6 dB.\nO equalizador muda o timbre antes da proteção de picos. Reforços fortes usam mais margem digital; desligar aqui guarda a curva manual e não desativa o modo musical.');note.setWordWrap(True);layout.addWidget(note)
-  self.tabs.addTab(page,'Equalizador');self.eq_enabled.toggled.connect(self.eq_toggled);self.leveling.toggled.connect(self.leveling_toggled);self.eq_preset.activated.connect(self.preset_changed)
+  self.tabs.addTab(page,'Equalizador');self.eq_enabled.toggled.connect(self.eq_toggled);self.leveling.toggled.connect(self.leveling_toggled);self.dialogue_focus.toggled.connect(self.dialogue_toggled);self.eq_preset.activated.connect(self.preset_changed)
   self.eq_animation=QtCore.QVariantAnimation(self);self.eq_animation.setDuration(480);self.eq_animation.setStartValue(0.);self.eq_animation.setEndValue(1.);self.eq_animation.setEasingCurve(QtCore.QEasingCurve.InOutCubic);self.eq_animation.valueChanged.connect(self.animate_bands);self.eq_animation.finished.connect(self.clear_visual_animation)
   self.sync_sound(None)
  def sync_sound(self,value,animate=False):
@@ -224,11 +225,12 @@ class Window(W.QMainWindow):
   self.sound_state=sound.normalize(value)
   self.music_mode.blockSignals(True);self.music_mode.setCurrentIndex(self.music_mode.findData(self.sound_state['music_mode']));self.music_mode.blockSignals(False)
   self.width.blockSignals(True);self.width.setValue(round(self.sound_state['width']));self.width.blockSignals(False)
-  for widget,value in [(self.drive,self.sound_state['drive_db']),(self.eq_enabled,self.sound_state['eq_enabled']),(self.leveling,self.sound_state['leveling'])]:
+  for widget,value in [(self.drive,self.sound_state['drive_db']),(self.eq_enabled,self.sound_state['eq_enabled']),(self.leveling,self.sound_state['leveling']),(self.dialogue_focus,self.sound_state['dialogue_focus'])]:
    widget.blockSignals(True)
    if widget is self.drive:widget.setValue(value)
    else:widget.setChecked(value)
    widget.blockSignals(False)
+  self.dialogue_focus.setEnabled(self.sound_state['leveling'] and self.sound_editable())
   self.eq_preset.blockSignals(True);self.eq_preset.setCurrentIndex(self.eq_preset.findData(self.sound_state['preset']));self.eq_preset.blockSignals(False)
   for slider,label,value in zip(self.eq_sliders,self.eq_values,self.sound_state['bands']):
    slider.setEnabled(self.sound_state['eq_enabled'] and self.sound_editable())
@@ -256,7 +258,9 @@ class Window(W.QMainWindow):
   for slider in self.eq_sliders:slider.setEnabled(enabled and self.sound_editable())
   self.sound_edited()
  def leveling_toggled(self,enabled):
-  self.sound_state['leveling']=enabled;self.sound_edited()
+  self.sound_state['leveling']=enabled;self.dialogue_focus.setEnabled(enabled and self.sound_editable());self.sound_edited()
+ def dialogue_toggled(self,enabled):
+  self.sound_state['dialogue_focus']=enabled;self.sound_edited()
  def preset_changed(self,index):
   preset=self.eq_preset.itemData(index);config=dict(self.sound_state,preset=preset,eq_enabled=True)
   # Cinema defaults to leveling; music presets retain their original dynamics
@@ -277,6 +281,7 @@ class Window(W.QMainWindow):
   for x in [self.device,self.curve,self.slider,self.mute,self.toggle,self.remove,self.update_auto,self.update_notify,self.update_button,self.startup]:x.setEnabled(enabled)
   editable=enabled or (self.busy and self.sound_editable())
   for x in [self.drive,self.eq_enabled,self.leveling,self.eq_preset,self.music_mode,self.width]:x.setEnabled(editable)
+  self.dialogue_focus.setEnabled(editable and self.leveling.isChecked())
   for slider in self.eq_sliders:slider.setEnabled(editable and self.eq_enabled.isChecked())
  def volume_changed(self,value):
   self.number.setText(f'{value}%');self.volume_timer.start(180)

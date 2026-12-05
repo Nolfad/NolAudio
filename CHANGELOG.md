@@ -1,3 +1,11 @@
+# 1.1.2 — 05/12/2026
+
+- Substitui o nivelador da versão 1.1.0/1.1.1 por um único estágio de ganho, dinâmica e proteção antecipada de picos. A antiga redução de ganho instantânea causava descontinuidades audíveis; a recuperação de vários segundos do segundo estágio atenuava diálogos após efeitos.
+- Eleva passagens baixas com ganho adicional limitado, recuperação após efeitos e transições suaves, sem reduzir indiscriminadamente a intensidade de todo o conteúdo. O volume do sistema continua determinando a intensidade de reprodução.
+- Com o nivelador ativo, a nova opção **Priorizar diálogos sobre a trilha estéreo** analisa coerência estéreo e atividade de fala em frequência e tempo para reduzir mascaramento simultâneo. A análise espectral, dinâmica e proteção de picos são coordenadas na mesma instância DSP; não há outro limitador. Não promete separar fontes perfeitamente quando já estão misturadas no mesmo espaço estéreo. Pode ser desligada sem desativar o nivelamento.
+- Preserva exatamente o processamento musical e a curva de volume quando o nivelador está desligado. A opção na aba Equalizador, a seleção automática no preset Filme e as preferências existentes são mantidas.
+- Testes de dinâmica com falas, música, efeitos, picos repetidos, mudanças de cena, diversos níveis de volume e regressões de descontinuidade; validação também em PipeWire antigo isolado.
+
 # 1.1.1 — 05/12/2026
 
 - Corrige a instalação em português e outros idiomas com separador decimal por vírgula: o pactl 15.99 do Pop!_OS 22.04 gerava JSON inválido. As consultas usam um locale independente sem alterar o idioma do sistema.

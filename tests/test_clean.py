@@ -13,9 +13,9 @@ CEILING = -1.5
 PEAK = 10 ** (CEILING / 20)
 
 
-def delay_samples(rate):
-    # 4 ms gain ramp, 2 ms additional lookahead, plus interpolator group delay.
-    return math.ceil(.004 * rate) + math.ceil(.002 * rate) + 31 + 2
+def delay_samples(rate, leveling=False, dialogue=False):
+    # 4 ms original/12 ms leveling ramp, 2 ms extra safety and FIR delay.
+    return math.ceil((.012 if leveling or dialogue else .004) * rate) + math.ceil(.002 * rate) + 31 + 2 + ((1 << (max(128,math.ceil(.018*rate))-1).bit_length()) if dialogue else 0)
 
 
 def amplitude(samples, frequency, rate, offset=0):
@@ -45,13 +45,14 @@ class CleanGainTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def render(self, left, right=None, *, rate=48000, volumes=(1,1), curve=1, drive=18,
-               ceiling=CEILING, blocks=None, changes=None):
+               ceiling=CEILING, blocks=None, changes=None, leveling=False, dialogue=False):
         if right is None:
             right = left
         n = len(left)
         self.assertEqual(n, len(right))
-        d = self.lib.ladspa_descriptor(0)
-        self.assertEqual(d.contents.Label, b'oab_clean_gain')
+        d = self.lib.ladspa_descriptor(2 if dialogue else int(leveling))
+        self.assertTrue(d, 'requested clean/leveling descriptor missing')
+        self.assertEqual(d.contents.Label, b'oab_leveling_dialogue_gain' if dialogue else b'oab_leveling_gain' if leveling else b'oab_clean_gain')
         self.assertEqual(d.contents.PortCount, 9)
         self.assertEqual([d.contents.PortNames[i] for i in range(9)], [
             b'Input L', b'Input R', b'Output L', b'Output R', b'Volume L', b'Volume R',
@@ -217,6 +218,100 @@ class CleanGainTests(unittest.TestCase):
                 self.assertEqual(one,many)
                 self.assertTrue(all(math.isfinite(y) for y in one[0]+one[1]))
                 self.assertLessEqual(max(map(abs,one[0])),PEAK+1e-6)
+
+    @staticmethod
+    def db_level(samples):
+        return 10 * math.log10(max(1e-30,sum(x*x for x in samples)/len(samples)))
+
+    def test_leveling_quiet_dialogue_recovers_after_effect_without_reducing_ordinary_dialogue(self):
+        rate=24000
+        # Speech-like moving harmonics with syllabic envelope, not steady tones.
+        quiet=[];ordinary=[];effect=[]
+        for i in range(2*rate):
+            t=i/rate
+            syllable=.25+.75*math.sin(2*math.pi*2.7*t)**2
+            formant=(.48*math.sin(2*math.pi*160*t)+.30*math.sin(2*math.pi*480*t)
+                    +.15*math.sin(2*math.pi*1120*t)+.07*math.sin(2*math.pi*2720*t))
+            quiet.append(.044*syllable*formant)
+            ordinary.append(.36*syllable*formant)
+            effect.append(.55*math.sin(2*math.pi*57*t)+.25*math.sin(2*math.pi*293*t)
+                          +.13*math.sin(2*math.pi*2131*t))
+        x=quiet+effect+quiet+ordinary+[0.]*rate
+        def level(y,start,end,leveling=False):
+            delay=delay_samples(rate,leveling=leveling)
+            return self.db_level(y[round(start*rate)+delay:round(end*rate)+delay])
+        for volume in (.2,.4,.8,1.):
+            with self.subTest(volume=volume):
+                off,_=self.render(x, rate=rate, volumes=(volume,volume), blocks=[511])
+                on,_=self.render(x, rate=rate, volumes=(volume,volume), blocks=[31,511,1024], leveling=True)
+                before=[level(off,*bounds) for bounds in ((1,2),(3,4),(4.4,5),(5,6),(7,8))]
+                after=[level(on,*bounds,leveling=True) for bounds in ((1,2),(3,4),(4.4,5),(5,6),(7,8))]
+                self.assertGreaterEqual(after[0]-before[0],2.5,(volume,before,after))
+                self.assertLess(after[1]-after[0],before[1]-before[0]-4.,(volume,before,after))
+                self.assertLess(after[1],before[1]-1.5,(volume,before,after))
+                self.assertLess(after[0]-after[1],6.,(volume,before,after))
+                self.assertGreater(after[2],before[2]+4.,(volume,before,after))
+                self.assertGreater(after[2],after[0]-5.,(volume,before,after))
+                self.assertLess(abs(after[3]-after[0]),2.,(volume,before,after))
+                self.assertGreaterEqual(after[4],before[4]-.8,(volume,before,after))
+                self.assertLessEqual(max(map(abs,on)),PEAK+1e-6)
+
+    def test_leveling_transient_is_smoothed_in_unaffected_channel_and_releases(self):
+        rate=24000
+        x=[.025]*(3*rate)
+        y=x.copy();y[rate]=.99
+        l,r=self.render(x,y,rate=rate,volumes=(1.,1.),leveling=True,blocks=[211,1024])
+        delay=delay_samples(rate,leveling=True);at=rate+delay
+        self.assertLessEqual(max(map(abs,l+r)),PEAK+1e-6)
+        # A right-channel event must not hard-step the otherwise steady left
+        # signal in one sample (the old cascade dropped it by -7.74 dB).
+        jump=max(abs(a-b) for a,b in zip(l[at-1000:at+rate//2],l[at-999:at+rate//2+1]))
+        self.assertLess(jump,.004,jump)
+        self.assertGreater(l[at+int(.55*rate)],.92*l[at-1000])
+        # At full volume a low-crest source is already loud enough. The
+        # leveler should not push a quiet steady input toward full scale.
+        off,_=self.render(x,rate=rate,volumes=(1.,1.))
+        self.assertLessEqual(l[at-1000],off[rate//2]*10**(.5/20))
+
+    def test_leveling_keeps_zero_mute_noise_floor_and_is_block_consistent(self):
+        for rate in (24000,48000):
+            with self.subTest(rate=rate):
+                x=[.035*math.sin(2*math.pi*331*i/rate) for i in range(rate)]
+                a=self.render(x,rate=rate,volumes=(.4,.4),leveling=True)
+                b=self.render(x,rate=rate,volumes=(.4,.4),leveling=True,blocks=[1,31,1019,67])
+                self.assertEqual(a,b)
+                low=[1e-6*math.sin(2*math.pi*220*i/rate) for i in range(rate)]
+                off,_=self.render(low,rate=rate,volumes=(.4,.4))
+                on,_=self.render(low,rate=rate,volumes=(.4,.4),leveling=True)
+                self.assertLess(abs(self.db_level(off[rate//2:])-self.db_level(on[rate//2:])),.15)
+                mute,_=self.render(x,rate=rate,volumes=(.4,.4),leveling=True,blocks=[rate//2],changes={rate//2:{0:0.,1:0.}})
+                self.assertEqual(max(map(abs,mute[rate//2:])),0.)
+
+    def test_fused_dialogue_leveling_uses_one_protected_stereo_callback(self):
+        rate=24000
+        n=rate*2
+        voice=[.025*math.sin(2*math.pi*331*i/rate)*(0.6+0.4*math.sin(2*math.pi*3.3*i/rate)) for i in range(n)]
+        left=[voice[i]+.4*math.sin(2*math.pi*811*i/rate) for i in range(n)]
+        right=[voice[i]+.5*math.sin(2*math.pi*919*i/rate) for i in range(n)]
+        a=self.render(left,right,rate=rate,volumes=(1.,1.),dialogue=True)
+        b=self.render(left,right,rate=rate,volumes=(1.,1.),dialogue=True,blocks=[17,1024,5,251])
+        self.assertEqual(a,b)
+        self.assertTrue(all(math.isfinite(x) for channel in a for x in channel))
+        self.assertLessEqual(max(abs(x) for channel in a for x in channel),PEAK+1e-6)
+        mute=self.render(left,right,rate=rate,volumes=(1.,1.),dialogue=True,blocks=[rate],changes={rate:{0:0.,1:0.}})
+        self.assertEqual(max(abs(x) for channel in mute for x in channel[rate:]),0.)
+
+    def test_leveling_true_peak_and_sample_rate_invariance(self):
+        levels=[]
+        for rate in (24000,48000):
+            x=[.94*math.sin(2*math.pi*(rate/4)*i/rate+math.pi/4) for i in range(rate*2)]
+            l,_=self.render(x, rate=rate, volumes=(1.5,1.5), leveling=True,blocks=[41,1024,71])
+            true_amplitude=amplitude(l[rate:],rate/4,rate)
+            self.assertLessEqual(true_amplitude,PEAK*1.002)
+            quiet=[.027*math.sin(2*math.pi*223*i/rate) for i in range(rate*2)]
+            q,_=self.render(quiet,rate=rate,volumes=(.4,.4),leveling=True)
+            levels.append(self.db_level(q[rate:]))
+        self.assertLess(abs(levels[0]-levels[1]),.2)
 
 
 if __name__=='__main__':

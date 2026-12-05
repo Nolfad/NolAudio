@@ -1,8 +1,8 @@
-# NolAudio 1.1.1
+# NolAudio 1.1.2
 
 *Anteriormente Open Audio Bridge.*
 
-A série 1.1 apresenta o novo nome NolAudio, modo de compatibilidade para PipeWire antigo e nivelador automático opcional para reduzir diferenças excessivas de volume entre diálogos e efeitos. A integração nativa e os presets musicais da série 1.0 são preservados. A atualização mantém o mesmo repositório, pacotes, serviços, caminhos e configurações internos. A versão 1.1.1 corrige a instalação e o controle de volume com o pactl antigo do Pop!_OS 22.04 em português e unifica o atalho do menu.
+A série 1.1 apresenta o novo nome NolAudio, modo de compatibilidade para PipeWire antigo e nivelador automático opcional para reduzir diferenças excessivas de volume entre diálogos e efeitos. A integração nativa e os presets musicais da série 1.0 são preservados. A atualização mantém o mesmo repositório, pacotes, serviços, caminhos e configurações internos. A versão 1.1.1 corrige a instalação e o controle de volume com o pactl antigo do Pop!_OS 22.04 em português e unifica o atalho do menu. A versão 1.1.2 substitui o nivelador de volume por uma dinâmica integrada à proteção de picos, eliminando a sobreposição dos dois estágios da série 1.1 anterior, e acrescenta priorização opcional de diálogos na trilha estéreo.
 
 Controle de volume integrado ao KDE, com instalação gráfica e restauração do áudio anterior. Validado em Tuxedo OS, com PipeWire 1.6.8 e WirePlumber 0.5.15.
 
@@ -10,11 +10,11 @@ Controle de volume integrado ao KDE, com instalação gráfica e restauração d
 
 ## Baixar e instalar
 
-**Tuxedo OS, Pop!_OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.1/open-audio-bridge-installer_1.1.1_all.deb).**
+**Tuxedo OS, Pop!_OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.2/open-audio-bridge-installer_1.1.2_all.deb).**
 
 Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo para abrir o gerenciador de programas e instalar. Depois abra **NolAudio** no menu. Na primeira execução, clique em **Ativar NolAudio**; o aplicativo abrirá automaticamente. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa durante a instalação do pacote.
 
-**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.1/open-audio-bridge-installer-1.1.1-1-any.pkg.tar.zst).** Veja as instruções abaixo.
+**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.2/open-audio-bridge-installer-1.1.2-1-any.pkg.tar.zst).** Veja as instruções abaixo.
 
 A [última release](https://github.com/Nolfad/open-audio-bridge/releases/latest) também oferece o ZIP como alternativa. Os downloads são públicos, sem login no GitHub. O arquivo `SHA256SUMS` permite conferir a integridade dos pacotes.
 
@@ -22,7 +22,7 @@ Para testar alterações ainda não lançadas, há pacotes temporários em [Acti
 
 ## Instalar com .deb
 
-1. Baixe **open-audio-bridge-installer_1.1.1_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
+1. Baixe **open-audio-bridge-installer_1.1.2_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
 2. Abra **NolAudio** no menu e clique em **Ativar NolAudio**.
 3. Depois use **NolAudio** no menu ou o ícone da bandeja.
 
@@ -32,11 +32,11 @@ São necessários **PipeWire 1.0+ e WirePlumber 0.4+**. O modo nativo continua e
 
 ## Instalar no Arch Linux
 
-1. Baixe **open-audio-bridge-installer-1.1.1-1-any.pkg.tar.zst** da release.
+1. Baixe **open-audio-bridge-installer-1.1.2-1-any.pkg.tar.zst** da release.
 2. Na pasta onde baixou o arquivo, execute:
 
    ```sh
-   sudo pacman -U ./open-audio-bridge-installer-1.1.1-1-any.pkg.tar.zst
+   sudo pacman -U ./open-audio-bridge-installer-1.1.2-1-any.pkg.tar.zst
    ```
 
 3. Abra **NolAudio** no menu e clique em **Ativar NolAudio**.
@@ -113,13 +113,17 @@ A aba **Volume e ganho** reúne a curva de volume e o **Reforço máximo adaptat
 
 Na aba **Experiência sonora**, escolha **Música — Quente**, **Eletrônica — Graves e clareza** ou **Sem processamento musical**. Os dois modos musicais analisam lentamente a distribuição de energia da gravação e adicionam reforços moderados de graves e detalhes; não cortam o grave original para obter volume. A **Amplitude estéreo** (0–25%) expande suavemente apenas a componente lateral acima dos graves, preservando o centro e sinais mono. São efeitos próprios para reprodução estéreo, não um decodificador ou renderizador Dolby Atmos.
 
-**Nivelar volume automaticamente** (na aba Equalizador) aplica nivelamento dinâmico estéreo: aumenta trechos silenciosos com ganho limitado, reduz efeitos e música excessivamente altos com transições graduais e mantém a proteção de picos. Pode ser ligado ou desligado em qualquer preset, mesmo com o equalizador de timbre desativado. Selecionar **Filme** liga o nivelador por padrão; selecionar outros presets de timbre novos mantém a dinâmica original por padrão. Editar bandas personalizadas conserva o estado do nivelador. Não separa vozes da mixagem estéreo.
+**Nivelar volume automaticamente** (na aba Equalizador) aplica nivelamento dinâmico estéreo: aumenta trechos silenciosos com ganho limitado, reduz efeitos e música excessivamente altos com transições graduais e mantém a proteção de picos. Pode ser ligado ou desligado em qualquer preset, mesmo com o equalizador de timbre desativado. Selecionar **Filme** liga o nivelador por padrão; selecionar outros presets de timbre novos mantém a dinâmica original por padrão. Editar bandas personalizadas conserva o estado do nivelador. Com o nivelador ativo, **Priorizar diálogos sobre a trilha estéreo** é ligado por padrão e pode ser desligado separadamente. Ele analisa a cena em janelas espectrais, estima a atividade de fala pela coerência estéreo e por sua variação temporal, e reduz seletivamente as frequências que competem com ela. A reconstrução e as máscaras têm transições suaves, preservando os detalhes quando não há fala. A melhora depende da distribuição estéreo: voz e instrumentos que ocupem o mesmo centro e as mesmas frequências não podem ser separados perfeitamente.
 
 Na aba **Equalizador**, selecione um preset (Neutro, Música, Rock, Pop, Funk, Filme, Voz) ou ajuste individualmente as dez bandas de −6 a +6 dB. A equalização manual e o modo musical são independentes e são preservados nas atualizações. A troca de presets anima suavemente os cursores, sem aplicar configurações intermediárias, e os controles permanecem disponíveis enquanto o ajuste é aplicado. O cabeçalho mantém a saída visível e os controles na mesma posição. As faixas coloridas mostram energia medida nas dez bandas da saída selecionada (−80 a 0 dBFS) sem modificar o áudio; elas só monitoram quando a aba está visível e há reprodução.
 
-Cadeia: **modo musical opcional → EQ manual opcional → nivelador opcional → ganho adaptativo, volume e proteção antecipada de picos em um único estágio**. O estágio final utiliza estimativa de true peak com interpolação 4×, margem adicional e atraso de aproximadamente 6–7 ms a 48 kHz; a recuperação lenta do ganho evita nivelar o áudio a cada batida. O teto nominal é −1,2 dBTP; nenhum limitador garante ausência de distorção no alto-falante ou amplificador físico. O resultado de uma gravação já no máximo digital não pode crescer indefinidamente sem reduzir dinâmica ou usar ganho físico.
+Cadeia: **modo musical opcional → EQ manual opcional → processamento integrado de volume, proteção antecipada de picos e (quando ligados) nivelamento e análise de diálogos**. O nivelador integrado eleva o conteúdo baixo de forma limitada, atenua cenas genuinamente intensas e recupera o ganho após os efeitos. Não aplica um segundo limitador. O modo padrão, sem nivelamento, mantém o ganho e a recuperação lenta que preserva a dinâmica musical. O estágio final usa estimativa de true peak com interpolação 4× e margem adicional. O perfil original mantém aproximadamente 6–7 ms de atraso em 48 kHz; nivelamento sem foco de diálogo usa ~15 ms, e nivelamento com análise espectral usa ~36 ms para suavizar transições. O teto nominal é −1,2 dBTP; nenhum limitador garante ausência de distorção no alto-falante ou amplificador físico. O resultado de uma gravação já no máximo digital não pode crescer indefinidamente sem reduzir dinâmica ou usar ganho físico.
 
-Ao atualizar, a curva manual, o destino, a preferência de início e o reforço são preservados. Os novos modos começam desligados para permitir comparação direta. Se a interface antiga estiver aberta, ela se recarrega quando não há alterações pendentes.
+Ao atualizar, a curva manual, o destino, a preferência de início e o reforço são preservados. O estado ativado/desativado do nivelador é preservado. A priorização de diálogos não é aplicada quando o nivelador está desligado. Se a interface antiga estiver aberta, ela se recarrega quando não há alterações pendentes.
+
+### Fundamentos técnicos
+
+A [recomendação EBU R 128 S4](https://tech.ebu.ch/publications/r128s4) descreve o uso do diálogo como referência em conteúdos cinematográficos. A [documentação pública sobre realce de diálogos](https://professional.dolby.com/siteassets/tv/home/dolby-atmos/dolby-atmos-for-sound-bar-applications.pdf) apresenta o uso de análise temporal e redução de sinais concorrentes. O [Fraunhofer MPEG-H Dialog+](https://www.digitalmedia.fraunhofer.de/en/mediainformation/trendbrochures/trendbrochure-2022/mpeg-h-dialog-plus-technology.html) exemplifica a separação efetiva de fontes em material já mixado. NolAudio usa um algoritmo original de análise estéreo e dinâmica, não esses codecs, metadados nem modelos proprietários.
 
 ## Desinstalar
 

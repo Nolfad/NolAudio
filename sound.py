@@ -27,13 +27,15 @@ def normalize(value=None):
  if not isinstance(preset,str) or preset not in (*PRESETS,'custom'):raise ValueError('Preset desconhecido.')
  leveling=value.get('leveling',enabled and preset=='movie')
  if type(leveling) is not bool:raise ValueError('Estado do nivelador de volume inválido.')
+ dialogue=value.get('dialogue_focus',True)
+ if type(dialogue) is not bool:raise ValueError('Estado da priorização de diálogos inválido.')
  bands=value.get('bands',[0.]*10)
  if not isinstance(bands,(list,tuple)) or len(bands)!=10 or any(isinstance(x,bool) or not isinstance(x,(float,int)) or not math.isfinite(x) or not -6<=x<=6 for x in bands):raise ValueError('Use dez bandas entre −6 e +6 dB.')
  if preset!='custom':bands=PRESETS[preset][1]
  mode=value.get('music_mode','off');width=value.get('width',0.)
  if not isinstance(mode,str) or mode not in MUSIC_MODES:raise ValueError('Modo musical desconhecido.')
  if isinstance(width,bool) or not isinstance(width,(int,float)) or not math.isfinite(width) or not 0<=width<=25:raise ValueError('Ampliação estéreo deve estar entre 0 e 25%.')
- return {'drive_db':float(drive),'eq_enabled':enabled,'preset':preset,'bands':[float(x) for x in bands],'music_mode':mode,'width':float(width),'leveling':leveling}
+ return {'drive_db':float(drive),'eq_enabled':enabled,'preset':preset,'bands':[float(x) for x in bands],'music_mode':mode,'width':float(width),'leveling':leveling,'dialogue_focus':dialogue}
 
 def filters(value=None):
  config=normalize(value)
