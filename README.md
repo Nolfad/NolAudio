@@ -2,23 +2,25 @@
 
 *Anteriormente Open Audio Bridge.*
 
+**NolAudio — Linux audio enhancer:** nivelador de volume, priorização de diálogos, equalizador e reforço de áudio via PipeWire. Repositório oficial: [Nolfad/NolAudio](https://github.com/Nolfad/NolAudio).
+
 A série 1.1 apresenta o novo nome NolAudio, modo de compatibilidade para PipeWire antigo e nivelador automático opcional para reduzir diferenças excessivas de volume entre diálogos e efeitos. A integração nativa e os presets musicais da série 1.0 são preservados. A atualização mantém o mesmo repositório, pacotes, serviços, caminhos e configurações internos. A versão 1.1.1 corrige a instalação e o controle de volume com o pactl antigo do Pop!_OS 22.04 em português e unifica o atalho do menu. A versão 1.1.2 substitui o nivelador de volume por uma dinâmica integrada à proteção de picos, eliminando a sobreposição dos dois estágios da série 1.1 anterior, e acrescenta priorização opcional de diálogos na trilha estéreo.
 
 Controle de volume integrado ao KDE, com instalação gráfica e restauração do áudio anterior. Validado em Tuxedo OS, com PipeWire 1.6.8 e WirePlumber 0.5.15.
 
-[![Build Linux](https://github.com/Nolfad/open-audio-bridge/actions/workflows/build.yml/badge.svg)](https://github.com/Nolfad/open-audio-bridge/actions/workflows/build.yml)
+[![Build Linux](https://github.com/Nolfad/NolAudio/actions/workflows/build.yml/badge.svg)](https://github.com/Nolfad/NolAudio/actions/workflows/build.yml)
 
 ## Baixar e instalar
 
-**Tuxedo OS, Pop!_OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.2/open-audio-bridge-installer_1.1.2_all.deb).**
+**Tuxedo OS, Pop!_OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/NolAudio/releases/download/v1.1.2/open-audio-bridge-installer_1.1.2_all.deb).**
 
 Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo para abrir o gerenciador de programas e instalar. Depois abra **NolAudio** no menu. Na primeira execução, clique em **Ativar NolAudio**; o aplicativo abrirá automaticamente. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa durante a instalação do pacote.
 
-**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.2/open-audio-bridge-installer-1.1.2-1-any.pkg.tar.zst).** Veja as instruções abaixo.
+**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/NolAudio/releases/download/v1.1.2/open-audio-bridge-installer-1.1.2-1-any.pkg.tar.zst).** Veja as instruções abaixo.
 
-A [última release](https://github.com/Nolfad/open-audio-bridge/releases/latest) também oferece o ZIP como alternativa. Os downloads são públicos, sem login no GitHub. O arquivo `SHA256SUMS` permite conferir a integridade dos pacotes.
+A [última release](https://github.com/Nolfad/NolAudio/releases/latest) também oferece o ZIP como alternativa. Os downloads são públicos, sem login no GitHub. O arquivo `SHA256SUMS` permite conferir a integridade dos pacotes.
 
-Para testar alterações ainda não lançadas, há pacotes temporários em [Actions → Build Linux](https://github.com/Nolfad/open-audio-bridge/actions/workflows/build.yml), na seção **Artifacts** de cada execução aprovada. Esses arquivos exigem login e ficam disponíveis por 30 dias.
+Para testar alterações ainda não lançadas, há pacotes temporários em [Actions → Build Linux](https://github.com/Nolfad/NolAudio/actions/workflows/build.yml), na seção **Artifacts** de cada execução aprovada. Esses arquivos exigem login e ficam disponíveis por 30 dias.
 
 ## Instalar com .deb
 
@@ -67,7 +69,7 @@ O motor nativo usa recursos do PipeWire recente para processar diretamente as sa
 
 ## Atualizações automáticas
 
-A partir da versão 0.5, as atualizações automáticas ficam ativadas. O programa consulta a **última release estável** de `Nolfad/open-audio-bridge` a cada seis horas; um serviço da sua conta verifica pendências a cada quinze minutos. Não é necessário deixar a janela aberta. Computador desligado ou sessão encerrada não executam atualizações.
+A partir da versão 0.5, as atualizações automáticas ficam ativadas. O programa consulta a **última release estável** de [Nolfad/NolAudio](https://github.com/Nolfad/NolAudio/releases/latest) a cada seis horas (o endereço antigo redireciona para o mesmo repositório); um serviço da sua conta verifica pendências a cada quinze minutos. Não é necessário deixar a janela aberta. Computador desligado ou sessão encerrada não executam atualizações.
 
 Quando há uma versão nova, a instalação automática aguarda uma pausa na reprodução e na captura de áudio, inclusive chamadas com o microfone ativo. Fluxos ativos silenciados também adiam a instalação. A partir da versão 1.0.1, a aba **Atualizações** separa **Instalar atualizações automaticamente** de **Avisar quando houver uma nova versão**. Você pode deixar apenas os avisos ativos e escolher quando usar **Buscar e atualizar agora**, que pode interromper o áudio por alguns instantes. Enquanto a interface está em execução, apenas o clique nos avisos do próprio NolAudio abre a aba Atualizações; o programa evita repetir a notificação da mesma versão. Versões de desenvolvimento, prereleases e commits sem release não são instalados. Quem usa 0.4 ou anterior precisa instalar 0.5 uma vez para receber essa função.
 
