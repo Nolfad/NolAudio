@@ -59,6 +59,22 @@ class LauncherTests(unittest.TestCase):
             (state / 'native-baseline.json').write_text('broken json')
             self.assertEqual(launcher.entrypoint(home), launcher.PACKAGE / 'install.py')
 
+    def test_managed_compatibility_install_opens_existing_gui(self):
+        launcher = launcher_module()
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); app = home / '.local/share/open-audio-bridge/app'; app.mkdir(parents=True)
+            package = home / 'package'; package.mkdir(); launcher.PACKAGE = package
+            (package / 'bridge.py').write_text("VERSION='1.1.0'\n")
+            for name in (*launcher.REQUIRED, 'legacy.py'):
+                (app / name).write_text('# managed source')
+            (app / 'bridge.py').write_text("VERSION='1.1.0'\n")
+            state = home / '.local/state/open-audio-bridge-desktop'; state.mkdir(parents=True)
+            (state / 'settings.json').write_text(json.dumps({'routing': 'legacy'}))
+            (state / 'baseline.json').write_text(json.dumps({'files': {}}))
+            self.assertEqual(launcher.entrypoint(home), app / 'gui.py')
+            (state / 'baseline.json').unlink()
+            self.assertEqual(launcher.entrypoint(home), package / 'install.py')
+
 
 @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb is required')
 class DebianPackageTests(unittest.TestCase):
@@ -82,8 +98,8 @@ class DebianPackageTests(unittest.TestCase):
             self.assertEqual(archive.read_bytes(), again.read_bytes())
             metadata = subprocess.check_output(['dpkg-deb', '--field', str(archive)], text=True)
             for field in ['Package: open-audio-bridge-installer', 'Version: 0.5.0', 'Architecture: all',
-                          'python3 (>= 3.10)', 'python3-pyqt5', 'gcc', 'libc6-dev | libc-dev', 'pipewire (>= 1.6)',
-                          'wireplumber (>= 0.5.15)', 'pipewire-pulse', 'pipewire-bin', 'pulseaudio-utils', 'systemd']:
+                          'python3 (>= 3.10)', 'python3-pyqt5', 'gcc', 'libc6-dev | libc-dev', 'pipewire (>= 1.0)',
+                          'wireplumber (>= 0.4)', 'pipewire-pulse', 'pipewire-bin', 'pulseaudio-utils', 'systemd']:
                 self.assertIn(field, metadata)
             control = root / 'control'
             subprocess.run(['dpkg-deb', '--control', str(archive), str(control)], check=True)

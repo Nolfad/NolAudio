@@ -27,7 +27,11 @@ def file_version(path):
    value=ast.literal_eval(node.value);version_tuple(value);return value
  raise ValueError('O pacote não informa sua versão.')
 
-def installed():return (b.APP/'bridge.py').is_file() and (b.STATE/'native-baseline.json').is_file() and b.read(b.SETTINGS,{}).get('routing')=='native'
+def installed():
+ config=b.read(b.SETTINGS,{})
+ routing=config.get('routing') if isinstance(config,dict) else None
+ baseline='native-baseline.json' if routing=='native' else 'baseline.json' if routing=='legacy' else None
+ return bool(baseline and (b.APP/'bridge.py').is_file() and (b.STATE/baseline).is_file())
 def automatic():return b.read(PREFS,{}).get('automatic',False) is True
 def notifications():return b.read(PREFS,{}).get('notifications',True) is True
 
@@ -95,6 +99,7 @@ def extract_release(package,destination,version):
  root=destination/root_name
  required=['bridge.py','native.py','updater.py','gui.py','sound.py','oab.py','install.py']
  if version_tuple(version)>=(1,0,1):required.append('native_volume.py')
+ if version_tuple(version)>=(1,1,0):required.append('legacy.py')
  for name in required:
   if not (root/name).is_file():raise ValueError('Pacote incompleto: '+name)
  if file_version(root/'bridge.py')!=version:raise ValueError('Versão interna diferente da release.')
@@ -134,8 +139,8 @@ def apply_release(version,manual=False):
 
 def notification_message(version,auto):
  version_tuple(version)
- return ('Atualização disponível — Open Audio Bridge',
-  ('Versão '+version+' disponível. A instalação automática aguarda uma pausa no áudio. Abra Atualizações para acompanhar ou instalar agora.' if auto else 'Versão '+version+' disponível. Abra o Open Audio Bridge, na aba Atualizações, para instalar quando quiser.'))
+ return ('Atualização disponível — NolAudio',
+  ('Versão '+version+' disponível. A instalação automática aguarda uma pausa no áudio. Abra Atualizações para acompanhar ou instalar agora.' if auto else 'Versão '+version+' disponível. Abra o NolAudio, na aba Atualizações, para instalar quando quiser.'))
 
 def notify_running_gui(version,auto):
  # Use the existing user-scoped singleton; an acknowledgement means the
@@ -161,8 +166,8 @@ def send_notification(version,auto):
  # The tray may be closed or disabled. The desktop can still notify using
  # the standard freedesktop service (no GUI or extra required dependency).
  for command in (
-  ['notify-send','--app-name=Open Audio Bridge','--icon=software-update-available','--hint=string:desktop-entry:open-audio-bridge',title,body],
-  ['gdbus','call','--session','--dest','org.freedesktop.Notifications','--object-path','/org/freedesktop/Notifications','--method','org.freedesktop.Notifications.Notify','Open Audio Bridge','0','software-update-available',title,body,'[]','{}','10000']):
+  ['notify-send','--app-name=NolAudio','--icon=software-update-available','--hint=string:desktop-entry:open-audio-bridge',title,body],
+  ['gdbus','call','--session','--dest','org.freedesktop.Notifications','--object-path','/org/freedesktop/Notifications','--method','org.freedesktop.Notifications.Notify','NolAudio','0','software-update-available',title,body,'[]','{}','10000']):
   try:
    if b.run(command,check=False,timeout=3).returncode==0:return True
   except (b.BridgeError,OSError):pass
@@ -217,7 +222,7 @@ def set_auto(enabled):set_preference('automatic',enabled)
 def set_notifications(enabled):set_preference('notifications',enabled)
 
 def setup():
- base_path=b.STATE/'native-baseline.json';base=b.read(base_path,{})
+ base_path=b.STATE/('baseline.json' if b.read(b.SETTINGS,{}).get('routing')=='legacy' else 'native-baseline.json');base=b.read(base_path,{})
  for path in [SERVICE,TIMER,PREFS]:
   if str(path) not in base.get('files',{}):
    if path in [SERVICE,TIMER] and path.exists() and not path.read_text().startswith(MARKER):raise b.BridgeError('Serviço desconhecido preservado: '+str(path))

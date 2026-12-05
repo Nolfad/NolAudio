@@ -2,7 +2,7 @@
 """Open Audio Bridge desktop lifecycle and PipeWire graph. No root required."""
 from pathlib import Path
 import argparse,base64,fcntl,json,math,os,shutil,signal,subprocess,sys,time,tempfile
-VERSION='1.0.3'
+VERSION='1.1.0'
 MAX_VOLUME=150
 ROOT=Path(__file__).resolve().parent
 HOME_DIR=Path.home()
@@ -96,6 +96,10 @@ def make_graph(lib,curve='boost',sound_config=None):
  tone_filters=sound.filters(controls)
  if tone_filters:
   append({'type':'builtin','name':'tone','label':'param_eq','config':{'filters':tone_filters}},['tone:In 1','tone:In 2'],['tone:Out 1','tone:Out 2'])
+ if controls['leveling']:
+  # An independent, linked stereo dynamics stage, after timbre processing
+  # and before the existing adaptive volume and true-peak protection.
+  append({'type':'ladspa','name':'leveler','plugin':str(lib/'liboab_music.so'),'label':'oab_music_enhance','control':{'Mode':3.,'Width (%)':0.}},['leveler:Input L','leveler:Input R'],['leveler:Output L','leveler:Output R'])
  append({'type':'ladspa','name':'volume','plugin':str(lib/'liboab_clean.so'),'label':'oab_clean_gain','control':{'Volume L':0.,'Volume R':0.,'Curve':1. if curve=='boost' else 0.,'Drive (dB)':controls['drive_db'],'Ceiling (dB)':-1.2}},['volume:Input L','volume:Input R'],['volume:Output L','volume:Output R'])
  return {'nodes':nodes,'links':links,'inputs':inputs,'outputs':previous,'capture.volumes':[{'control':'volume:Volume '+c,'min':0.,'max':1.,'scale':'cubic'} for c in ['L','R']]}
 
@@ -179,7 +183,7 @@ def prerequisites():
  if run(['systemctl','--user','is-active','pipewire'],check=False).returncode:raise BridgeError('O serviço PipeWire precisa estar ativo.')
 
 def desktop_text(tray=False):
- return '[Desktop Entry]\nType=Application\nName=Open Audio Bridge\nComment=Volume confortável e proteção de picos\nExec='+json.dumps(sys.executable)+' '+json.dumps(str(APP/'gui.py'))+(' --tray' if tray else '')+'\nIcon=audio-volume-high\nTerminal=false\nCategories=AudioVideo;Audio;\nStartupNotify=true\n'
+ return '[Desktop Entry]\nType=Application\nName=NolAudio\nComment=Volume confortável e proteção de picos\nExec='+json.dumps(sys.executable)+' '+json.dumps(str(APP/'gui.py'))+(' --tray' if tray else '')+'\nIcon=audio-volume-high\nTerminal=false\nCategories=AudioVideo;Audio;\nStartupNotify=true\n'
 
 def install(source=ROOT):
  prerequisites();available=physical_sinks()
@@ -406,6 +410,37 @@ def main():
    else:globals()[args.command]()
   print('Concluído.');return 0
  except Exception as e:print(str(e),file=sys.stderr);return 1
+def backend_mode(pw=None,wp=None):
+ """Choose the supported audio integration without changing the host stack."""
+ import oab
+ try:
+  pw=oab.version('pipewire') if pw is None else pw
+  wp=oab.version('wireplumber') if wp is None else wp
+ except oab.BridgeError as error:raise BridgeError(str(error)) from error
+ if pw>=(1,6,0) and wp>=(0,5,15):return 'native'
+ if pw>=(1,0,0) and wp>=(0,4,0):return 'legacy'
+ raise BridgeError(f'PipeWire {".".join(map(str,pw))} e WirePlumber {".".join(map(str,wp))} incompatíveis. O modo compatibilidade exige PipeWire 1.0+ e WirePlumber 0.4+; nenhum arquivo de áudio foi alterado.')
+
+def choose_backend(command,config=None):
+ config=read(SETTINGS,{}) if config is None else config
+ routing=config.get('routing')
+ if command in ('install','install-update'):
+  mode=backend_mode()
+  if routing=='native' and mode!='native':raise BridgeError('Instalação nativa existente preservada: a versão atual do sistema de áudio não suporta este modo.')
+  return mode
+ if routing=='legacy' or (routing is None and BASELINE.exists() and command in ('daemon','recover','disable','uninstall')):
+  return 'legacy'
+ return 'native'
+
 if __name__=='__main__':
- import native
- native.main()
+ try:
+  if len(sys.argv)>1 and sys.argv[1]=='diagnose':
+   print(json.dumps({'routing':backend_mode()},ensure_ascii=False));sys.exit(0)
+  if choose_backend(sys.argv[1] if len(sys.argv)>1 else '')=='legacy':
+   import legacy
+   legacy.main()
+  else:
+   import native
+   native.main()
+ except (BridgeError,ValueError,OSError) as error:
+  print('ERRO: '+str(error),file=sys.stderr);sys.exit(1)

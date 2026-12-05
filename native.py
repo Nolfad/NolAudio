@@ -16,6 +16,9 @@ READY=b.STATE/'native-ready.json'
 KEY='audioconvert.filter-graph.77'
 PLUGINS={s:b.HOME_DIR/f'.ladspa/liboab_native_03_{s}.so' for s in ['dynamics','volume']}
 PLUGINS.update({s:b.HOME_DIR/f'.ladspa/liboab_native_06_{s}.so' for s in ['clean','music']})
+# PipeWire may retain loaded LADSPA handles. New cinema DSP gets a distinct
+# library path so an update cannot keep running the old mode implementation.
+PLUGINS['music']=b.HOME_DIR/'.ladspa/liboab_native_11_music.so'
 MARKER='# Managed by Open Audio Bridge native'
 ACP_PATHS=Path(os.environ.get('XDG_CONFIG_HOME',str(b.HOME_DIR/'.config')))/'alsa-card-profile/mixer/paths'
 ACP_STOCK_PATHS=Path('/usr/share/alsa-card-profile/mixer/paths')
@@ -490,6 +493,19 @@ def migration_percent(version,curve,value):
  else:equivalent=b.equivalent_percent(value,curve)
  return b.inverse_percent(equivalent,curve)
 
+def compatibility_migration_levels(virtual,physical,curve):
+ # Compatibility had two independent stages (virtual volume and physical
+ # master). Preserve their combined amplitude when removing the virtual sink,
+ # rather than applying the virtual percentage alone to unity hardware.
+ balance=virtual.get('balance',[1.,1.])
+ volumes=[]
+ for raw,ratio in zip(physical['volume'],balance):
+  virtual_equivalent=b.equivalent_percent(virtual['volume']*ratio,curve)
+  equivalent=virtual_equivalent*min(1.,raw/65536)
+  p=min(50.,b.inverse_percent(equivalent,curve))
+  volumes.append(round(p*65536/100))
+ return {'volume':volumes,'mute':bool(virtual['mute'] or physical['mute'])}
+
 def install_plugin(source,target):
  # Never truncate a library that the audio server may still have mapped.
  b.atomic(target,source.read_bytes(),source.stat().st_mode&0o777)
@@ -514,6 +530,7 @@ def install(source,preserve_enabled=False,scheduled=False):
  for command in ['pw-cli','pw-dump']:
   if not shutil.which(command):raise b.BridgeError('Falta '+command)
  before=settings();is_native=before.get('routing')=='native';legacy=bool(b.read(b.BASELINE)) and not is_native
+ managed_legacy=legacy and before.get('routing')=='legacy';legacy_target=None
  if b.APP.exists() and not is_native and not legacy:raise b.BridgeError('Aplicação existente sem registro gerenciado; arquivos preservados.')
  if not candidates(b.sinks()):raise b.BridgeError('Conecte uma saída estéreo para preparar a integração nativa.')
  baseline=b.read(BASE,{})
@@ -538,6 +555,15 @@ def install(source,preserve_enabled=False,scheduled=False):
   raise
  try:
   if is_native:suspend()
+  elif managed_legacy:
+   import legacy as compatibility
+   legacy_target=compatibility.current_target(before)
+   compatibility.suspend()
+   # The compatibility backend may have been restoring a transient mute.
+   # Rollback must use the real physical state after deactivation.
+   levels=level_snapshot()
+   if b.read(compatibility.OWNED,{}).get('devices'):raise b.BridgeError('Reconecte as saídas usadas pelo modo compatibilidade antes de migrar ao modo nativo.')
+   before=dict(before,**compatibility.saved_levels(before))
   elif legacy:b.disable();before=settings()
   if b.LEGACY.exists():
    if not b.LEGACY.read_text().startswith('# Managed by Open Audio Bridge'):raise b.BridgeError('Regra antiga não gerenciada foi preservada.')
@@ -557,7 +583,7 @@ def install(source,preserve_enabled=False,scheduled=False):
   for stem,path in PLUGINS.items():install_plugin(b.APP/f'lib/liboab_{stem}.so',path)
   paths=f'{b.HOME_DIR}/.ladspa:/usr/lib64/ladspa:/usr/lib/ladspa:/usr/lib/x86_64-linux-gnu'
   b.atomic(DROPIN,'# Managed by Open Audio Bridge native\n[Service]\nEnvironment="LADSPA_PATH='+paths+'"\n')
-  selected=before.get('target','default') if is_native else 'default'
+  selected=before.get('target','default') if is_native or managed_legacy else 'default'
   config={'routing':'native','target':selected,'curve':before.get('curve','boost'),'enabled':False,'autostart':before.get('autostart',True),'volume_curve_version':3,'mixer_cards':before.get('mixer_cards',{}) if is_native else {},'sound':sound.normalize(before.get('sound'))}
   b.save(b.SETTINGS,config)
   executable=json.dumps(sys.executable);backend=json.dumps(str(b.APP/'native.py').replace('%','%%'))
@@ -570,20 +596,23 @@ def install(source,preserve_enabled=False,scheduled=False):
    restart_audio_server(level_snapshot())
   # Migration starts from the previous processed listening level; cap other outputs once.
   current=level_snapshot()
-  if not is_native:
+  if not is_native and (not managed_legacy or before.get('enabled') and running):
    for level in current.values():level['volume']=[min(v,int(.35*65536)) for v in level['volume']]
    old=before.get('volume',25)
    # The installed 0.2.1 may carry newer settings after a manual reinstall.
    installed=(backup/'app/bridge.py').read_text() if (backup/'app/bridge.py').exists() else ''
    version=next((ast.literal_eval(n.value) for n in ast.parse(installed).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='VERSION' for t in n.targets)),'0.2.3')
-   target=before.get('target')
+   target=legacy_target if managed_legacy else before.get('target')
    if target in current:
-    p=min(50,migration_percent(version,config['curve'],old));current[target]={'volume':[round(p*65536/100*x) for x in before.get('balance',[1,1])],'mute':before.get('mute',False)}
+    if managed_legacy and target in levels:current[target]=compatibility_migration_levels(before,levels[target],config['curve'])
+    elif managed_legacy:pass
+    else:
+     p=min(50,migration_percent(version,config['curve'],old));current[target]={'volume':[round(p*65536/100*x) for x in before.get('balance',[1,1])],'mute':before.get('mute',False)}
   restore_levels(current)
   seed_levels(config)
   finish_install(before,running,preserve_enabled)
   updater.setup()
-  destination=default if default!=b.SINK else before.get('target',b.default_sink())
+  destination=default if default!=b.SINK else legacy_target if managed_legacy else before.get('target',b.default_sink())
   if b.sink_by_name(destination):
    b.run(['pactl','set-default-sink',destination])
    for stream in streams:b.run(['pactl','move-sink-input',str(stream),destination],check=False)
@@ -599,12 +628,15 @@ def install(source,preserve_enabled=False,scheduled=False):
   if (backup/'app').exists():shutil.copytree(backup/'app',b.APP)
   restore_state(backup/'state')
   b.run(['systemctl','--user','daemon-reload']);updater.sync_schedule()
-  if not is_native or policy_changed:restart_policy(levels)
+  if (not is_native and not managed_legacy) or policy_changed:restart_policy(levels)
   else:restore_levels(levels)
   if is_native:sync_startup()
+  elif managed_legacy:
+   import legacy as compatibility
+   compatibility.sync_startup()
   if running:
    b.run(['systemctl','--user','start','open-audio-bridge'],timeout=20)
-   if not is_native:b.run(['systemctl','--user','enable','open-audio-bridge'],timeout=20)
+   if not is_native and not managed_legacy:b.run(['systemctl','--user','enable','open-audio-bridge'],timeout=20)
    pid=int(b.run(['systemctl','--user','show','open-audio-bridge','--property=MainPID','--value']).stdout.strip())
    for _ in range(100):
     ready=b.read(READY if is_native else b.STATE/'ready.json',{})

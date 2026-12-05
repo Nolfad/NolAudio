@@ -1,6 +1,8 @@
-# Open Audio Bridge 1.0.3
+# NolAudio 1.1.0
 
-A série 1.0 consolida a interface e o processamento de áudio já aprovados na 0.7.2. A versão 1.0.3 corrige a abertura indevida da interface ao clicar em notificações de outros aplicativos, mantendo as correções de volume e compatibilidade ALSA das versões anteriores. As curvas, o equalizador e o motor de áudio permanecem os mesmos.
+*Anteriormente Open Audio Bridge.*
+
+A versão 1.1.0 apresenta o novo nome NolAudio, modo de compatibilidade para PipeWire antigo e nivelador automático opcional para reduzir diferenças excessivas de volume entre diálogos e efeitos. A integração nativa e os presets musicais da série 1.0 são preservados. A atualização mantém o mesmo repositório, pacotes, serviços, caminhos e configurações internos.
 
 Controle de volume integrado ao KDE, com instalação gráfica e restauração do áudio anterior. Validado em Tuxedo OS, com PipeWire 1.6.8 e WirePlumber 0.5.15.
 
@@ -8,11 +10,11 @@ Controle de volume integrado ao KDE, com instalação gráfica e restauração d
 
 ## Baixar e instalar
 
-**Tuxedo OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.0.3/open-audio-bridge-installer_1.0.3_all.deb).**
+**Tuxedo OS, Pop!_OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.0/open-audio-bridge-installer_1.1.0_all.deb).**
 
-Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo para abrir o gerenciador de programas e instalar. Depois abra **Instalar ou atualizar Open Audio Bridge** no menu e clique em **Instalar e ativar**. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa durante a instalação do pacote.
+Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo para abrir o gerenciador de programas e instalar. Depois abra **Instalar ou atualizar NolAudio** no menu e clique em **Instalar e ativar**. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa durante a instalação do pacote.
 
-**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.0.3/open-audio-bridge-installer-1.0.3-1-any.pkg.tar.zst).** Veja as instruções abaixo.
+**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/open-audio-bridge/releases/download/v1.1.0/open-audio-bridge-installer-1.1.0-1-any.pkg.tar.zst).** Veja as instruções abaixo.
 
 A [última release](https://github.com/Nolfad/open-audio-bridge/releases/latest) também oferece o ZIP como alternativa. Os downloads são públicos, sem login no GitHub. O arquivo `SHA256SUMS` permite conferir a integridade dos pacotes.
 
@@ -20,27 +22,27 @@ Para testar alterações ainda não lançadas, há pacotes temporários em [Acti
 
 ## Instalar com .deb
 
-1. Baixe **open-audio-bridge-installer_1.0.3_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
-2. Abra **Instalar ou atualizar Open Audio Bridge** no menu e clique em **Instalar e ativar**.
-3. Depois use **Open Audio Bridge** no menu ou o ícone da bandeja.
+1. Baixe **open-audio-bridge-installer_1.1.0_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
+2. Abra **Instalar ou atualizar NolAudio** no menu e clique em **Instalar e ativar**.
+3. Depois use **NolAudio** no menu ou o ícone da bandeja.
 
 O pacote é um **instalador**, sem scripts que alterem o áudio ao instalar pelo APT. A aplicação e suas atualizações ficam na conta do usuário. A versão mostrada pelo gerenciador de pacotes é a do instalador; a versão do programa aparece na aba Atualizações. Este download não configura um repositório APT. Para remover tudo, desinstale primeiro pelo aplicativo e depois remova o pacote `open-audio-bridge-installer`. Remover apenas o pacote não apaga aplicativos pessoais ou backups.
 
-São necessários **PipeWire 1.6+ e WirePlumber 0.5.15+**. O .deb declara essas dependências e não tenta substituir o áudio de uma distribuição antiga ou adicionar repositórios externos.
+São necessários **PipeWire 1.0+ e WirePlumber 0.4+**. O modo nativo continua exigindo PipeWire 1.6+ e WirePlumber 0.5.15+; em versões anteriores compatíveis, o instalador seleciona automaticamente o modo de compatibilidade. O .deb não adiciona repositórios externos nem substitui à força o áudio do sistema.
 
 ## Instalar no Arch Linux
 
-1. Baixe **open-audio-bridge-installer-1.0.3-1-any.pkg.tar.zst** da release.
+1. Baixe **open-audio-bridge-installer-1.1.0-1-any.pkg.tar.zst** da release.
 2. Na pasta onde baixou o arquivo, execute:
 
    ```sh
-   sudo pacman -U ./open-audio-bridge-installer-1.0.3-1-any.pkg.tar.zst
+   sudo pacman -U ./open-audio-bridge-installer-1.1.0-1-any.pkg.tar.zst
    ```
 
-3. Abra **Instalar ou atualizar Open Audio Bridge** no menu e clique em **Instalar e ativar**.
-4. Use **Open Audio Bridge** pelo menu ou pela bandeja normalmente.
+3. Abra **Instalar ou atualizar NolAudio** no menu e clique em **Instalar e ativar**.
+4. Use **NolAudio** pelo menu ou pela bandeja normalmente.
 
-O pacman resolve as dependências dos repositórios configurados. Mantenha o Arch atualizado, sem atualizações parciais. São necessários PipeWire 1.6+, WirePlumber 0.5.15+, `pipewire-audio`, `pipewire-pulse`, `libpulse` (fornece `pactl`), Python 3.10+, `python-pyqt5`, `qt5-wayland`, `gcc`, `glibc` e `systemd`. O programa depende de uma sessão com PipeWire/WirePlumber: quem ainda usa o servidor PulseAudio precisa migrar o áudio antes. Não confirme remoções de componentes sem revisar a transação do pacman.
+O pacman resolve as dependências dos repositórios configurados. Mantenha o Arch atualizado, sem atualizações parciais. São necessários PipeWire 1.0+, WirePlumber 0.4+, `pipewire-audio`, `pipewire-pulse`, `libpulse` (fornece `pactl`), Python 3.10+, `python-pyqt5`, `qt5-wayland`, `gcc`, `glibc` e `systemd`. O programa depende de uma sessão com PipeWire/WirePlumber: quem ainda usa o servidor PulseAudio precisa migrar o áudio antes. Não confirme remoções de componentes sem revisar a transação do pacman.
 
 O `.pkg.tar.zst` é um único arquivo instalável, sem extrair ZIP. Abrir com dois cliques depende de ter um gerenciador gráfico de pacotes associado; o comando acima funciona com o pacman padrão. O pacote instala apenas fontes e o iniciador, sem alterar o áudio das contas. Como no `.deb`, o aplicativo e suas atualizações ficam na sua conta. Uma instalação anterior gerenciada pode ser atualizada pelo instalador, sem desinstalar antes. Para remover tudo, use primeiro **Configurações → Desinstalar** no aplicativo e depois `sudo pacman -R open-audio-bridge-installer`.
 
@@ -51,19 +53,23 @@ A construção, os testes e a instalação do pacote são verificados em um ambi
 ## Instalar com ZIP
 
 1. Extraia o ZIP em uma pasta.
-2. Abra **Instalar.desktop** (aparece como **Instalar Open Audio Bridge**).
+2. Abra **Instalar.desktop** (aparece como **Instalar NolAudio**).
 3. Clique em **Instalar e ativar**. Se o KDE pedir, autorize a execução do lançador.
-4. Clique em **Abrir controle**. Depois, abra **Open Audio Bridge** pelo menu de aplicativos ou pelo ícone na bandeja.
+4. Clique em **Abrir controle**. Depois, abra **NolAudio** pelo menu de aplicativos ou pelo ícone na bandeja.
 
 A instalação fica na sua conta, sem sudo. A pasta extraída pode ser removida depois. Atualizações usam o mesmo instalador e preservam a configuração anterior. Na migração da saída virtual, o nível anterior é convertido para a nova escala. A primeira ativação limita o fone anteriormente escolhido a 50% e as demais saídas a 35%; depois você pode ajustar normalmente até 150%. Atualizações do modo nativo preservam os volumes dos dispositivos.
 
-Dependências: Python 3, PyQt5, gcc e cabeçalhos de desenvolvimento da libc, PipeWire 1.6+, WirePlumber 0.5.15+, pipewire-pulse, pw-cli, pw-dump, pw-record e pactl (pulseaudio-utils no Debian/Ubuntu ou libpulse no Arch) e systemd de usuário. Se faltar algum componente, o instalador informa antes de alterar o áudio. O pacote inclui o código-fonte; o instalador compila os plugins para o computador de destino. Não é um executável independente de dependências.
+Dependências: Python 3, PyQt5, gcc e cabeçalhos de desenvolvimento da libc, PipeWire 1.0+, WirePlumber 0.4+, pipewire-pulse, pw-cli, pw-dump, pw-record e pactl (pulseaudio-utils no Debian/Ubuntu ou libpulse no Arch) e systemd de usuário. Se faltar algum componente, o instalador informa antes de alterar o áudio. O pacote inclui o código-fonte; o instalador compila os plugins para o computador de destino. Não é um executável independente de dependências.
+
+## Modo de compatibilidade (distribuições antigas)
+
+O motor nativo usa recursos do PipeWire recente para processar diretamente as saídas físicas, sem dispositivo adicional. Com PipeWire 1.0+ e WirePlumber 0.4+ que não cumpram os requisitos nativos, NolAudio usa automaticamente um filtro de saída virtual: a saída **NolAudio** recebe o áudio e encaminha o sinal processado ao dispositivo físico escolhido. Use o volume da saída NolAudio no sistema. O volume físico permanece sob seu controle e não é elevado automaticamente; se precisar de maior nível máximo, ajuste o volume físico diretamente no sistema. A versão compatível mantém o ganho, a proteção de picos, o equalizador e os modos sonoros, incluindo o nivelador; não modifica os perfis do WirePlumber antigo. Desativar o aplicativo restaura a rota física original. A experiência não é idêntica à integração nativa, e o modo de compatibilidade não é um substituto para PulseAudio independente. Os pacotes oficiais de áudio do Pop!_OS 22.04 foram testados em ambiente isolado com sinal real e roteamento do WirePlumber; a validação no notebook físico ainda é necessária.
 
 ## Atualizações automáticas
 
 A partir da versão 0.5, as atualizações automáticas ficam ativadas. O programa consulta a **última release estável** de `Nolfad/open-audio-bridge` a cada seis horas; um serviço da sua conta verifica pendências a cada quinze minutos. Não é necessário deixar a janela aberta. Computador desligado ou sessão encerrada não executam atualizações.
 
-Quando há uma versão nova, a instalação automática aguarda uma pausa na reprodução e na captura de áudio, inclusive chamadas com o microfone ativo. Fluxos ativos silenciados também adiam a instalação. A partir da versão 1.0.1, a aba **Atualizações** separa **Instalar atualizações automaticamente** de **Avisar quando houver uma nova versão**. Você pode deixar apenas os avisos ativos e escolher quando usar **Buscar e atualizar agora**, que pode interromper o áudio por alguns instantes. Enquanto a interface está em execução, apenas o clique nos avisos do próprio Open Audio Bridge abre a aba Atualizações; o programa evita repetir a notificação da mesma versão. Versões de desenvolvimento, prereleases e commits sem release não são instalados. Quem usa 0.4 ou anterior precisa instalar 0.5 uma vez para receber essa função.
+Quando há uma versão nova, a instalação automática aguarda uma pausa na reprodução e na captura de áudio, inclusive chamadas com o microfone ativo. Fluxos ativos silenciados também adiam a instalação. A partir da versão 1.0.1, a aba **Atualizações** separa **Instalar atualizações automaticamente** de **Avisar quando houver uma nova versão**. Você pode deixar apenas os avisos ativos e escolher quando usar **Buscar e atualizar agora**, que pode interromper o áudio por alguns instantes. Enquanto a interface está em execução, apenas o clique nos avisos do próprio NolAudio abre a aba Atualizações; o programa evita repetir a notificação da mesma versão. Versões de desenvolvimento, prereleases e commits sem release não são instalados. Quem usa 0.4 ou anterior precisa instalar 0.5 uma vez para receber essa função.
 
 Os pacotes vêm de URLs HTTPS fixas do repositório, têm tamanho limitado e passam pela conferência SHA256 e validação de caminhos/versão antes de executar o instalador. O checksum confere integridade; não é uma assinatura independente do GitHub. O instalador mantém cópias de segurança e restauração em caso de falha. Presets, ganho, volume, preferência de atualização e estado ativado/desativado são preservados. A interface 0.5 ou posterior recarrega sozinha ao concluir uma atualização, mantendo o ícone na bandeja.
 
@@ -75,17 +81,17 @@ As atualizações da aplicação não usam sudo. As dependências do sistema con
 
 Esta versão não é um Flatpak nem foi enviada ao Flathub. O processamento atual carrega bibliotecas no PipeWire do host e configura serviços de usuário e perfis do WirePlumber. Empacotá-lo adequadamente em Flatpak requer separar ou adaptar essa integração, além de atender à revisão e às permissões do Flathub. Não usamos um Flatpak apenas para executar comandos fora do isolamento. Referências: [permissões Flatpak](https://docs.flatpak.org/en/latest/sandbox-permissions.html) e [requisitos Flathub](https://docs.flathub.org/docs/for-app-authors/requirements).
 
-## Usar
+## Usar — modo nativo
 
 - Em **Ouvir em**, deixe **Padrão do sistema**. Escolha o fone ou monitor diretamente no KDE: o processamento acompanha a saída escolhida.
 - Para restringir o efeito, escolha uma saída fixa em **Ouvir em**. Isso limita o processamento a ela, sem mudar a saída padrão nem mover aplicativos.
-- Não há saída virtual Open Audio Bridge: o controle da janela e o do KDE ajustam o mesmo dispositivo.
+- Não há saída virtual NolAudio: o controle da janela e o do KDE ajustam o mesmo dispositivo.
 - Use o controle do KDE, as teclas de volume ou o controle da janela. A janela permite chegar a 150%; no KDE, ative a opção de permitir volume acima de 100% se ela estiver desmarcada.
 - **Reforçada:** acrescenta 20 pontos percentuais à escala original: 40% ≈ antigos 60%, 80% ≈ antigos 100%, 100% ≈ antigos 120% e 150% ≈ antigos 170%, antes da proteção de picos. Entre 0% e 20%, o reforço entra gradualmente para manter silêncio em zero e controle dos níveis baixos.
 - **Padrão:** mantém a escala anterior. Trocar a curva preserva o nível atual quando ele cabe na escala escolhida, ajustando a porcentagem mostrada. Ao sair de Reforçada acima de 130%, a escala Padrão chega ao limite de 150% e o nível é reduzido.
 - **Silenciar** e 0% produzem silêncio.
 - **Desativar** remove o efeito e restaura o controle original do dispositivo, preservando a porcentagem e o estado mudo atuais. O nível percebido pode mudar ao remover a equalização e o reforço.
-- O ícone do Open Audio Bridge permanece na bandeja e inicia com a sessão. Clique nele para abrir a janela, ativar/desativar o efeito ou conferir o estado. Fechar a janela mantém o ícone e o processamento ativos. O ícone de áudio do KDE continua controlando o mesmo volume.
+- O ícone do NolAudio permanece na bandeja e inicia com a sessão. Clique nele para abrir a janela, ativar/desativar o efeito ou conferir o estado. Fechar a janela mantém o ícone e o processamento ativos. O ícone de áudio do KDE continua controlando o mesmo volume.
 
 O efeito é inserido dentro das saídas reais estéreo. No modo automático, as saídas disponíveis ficam preparadas para que a troca no KDE não dependa de abrir a janela. As regras do próprio sistema decidem a saída após uma desconexão. No modo fixo, o efeito aguarda aquela saída; outras continuam com áudio original.
 
@@ -103,13 +109,15 @@ Você pode abrir o programa pelo menu quando quiser, mesmo com a inicialização
 
 ## Ganho e equalizador independentes
 
-A aba **Volume e ganho** reúne a curva de volume e o **Reforço máximo adaptativo** (0–18 dB). Esse valor não é um ganho fixo: fontes baixas recebem reforço quando existe margem, enquanto gravações já fortes recebem menos. Não há compressor antes do controle de volume nem duas etapas de limitação.
+A aba **Volume e ganho** reúne a curva de volume e o **Reforço máximo adaptativo** (0–18 dB). Esse valor não é um ganho fixo: fontes baixas recebem reforço quando existe margem, enquanto gravações já fortes recebem menos. Com o nivelador desligado, não há compressão de dinâmica antes do controle de volume. A proteção final de picos é mantida em todos os modos.
 
-Na aba **Experiência musical**, escolha **Música — Quente**, **Eletrônica — Graves e clareza** ou **Sem processamento musical**. Os dois modos analisam lentamente a distribuição de energia da gravação e adicionam reforços moderados de graves e detalhes; não cortam o grave original para obter volume. A **Amplitude estéreo** (0–25%) expande suavemente apenas a componente lateral acima dos graves, preservando o centro e sinais mono. São efeitos próprios para reprodução estéreo, não um decodificador ou renderizador Dolby Atmos.
+Na aba **Experiência sonora**, escolha **Música — Quente**, **Eletrônica — Graves e clareza** ou **Sem processamento musical**. Os dois modos musicais analisam lentamente a distribuição de energia da gravação e adicionam reforços moderados de graves e detalhes; não cortam o grave original para obter volume. A **Amplitude estéreo** (0–25%) expande suavemente apenas a componente lateral acima dos graves, preservando o centro e sinais mono. São efeitos próprios para reprodução estéreo, não um decodificador ou renderizador Dolby Atmos.
+
+**Nivelar volume automaticamente** (na aba Equalizador) aplica nivelamento dinâmico estéreo: aumenta trechos silenciosos com ganho limitado, reduz efeitos e música excessivamente altos com transições graduais e mantém a proteção de picos. Pode ser ligado ou desligado em qualquer preset, mesmo com o equalizador de timbre desativado. Selecionar **Filme** liga o nivelador por padrão; selecionar outros presets de timbre novos mantém a dinâmica original por padrão. Editar bandas personalizadas conserva o estado do nivelador. Não separa vozes da mixagem estéreo.
 
 Na aba **Equalizador**, selecione um preset (Neutro, Música, Rock, Pop, Funk, Filme, Voz) ou ajuste individualmente as dez bandas de −6 a +6 dB. A equalização manual e o modo musical são independentes e são preservados nas atualizações. A troca de presets anima suavemente os cursores, sem aplicar configurações intermediárias, e os controles permanecem disponíveis enquanto o ajuste é aplicado. O cabeçalho mantém a saída visível e os controles na mesma posição. As faixas coloridas mostram energia medida nas dez bandas da saída selecionada (−80 a 0 dBFS) sem modificar o áudio; elas só monitoram quando a aba está visível e há reprodução.
 
-Cadeia: **modo musical opcional → EQ manual opcional → ganho adaptativo, volume e proteção antecipada de picos em um único estágio**. O estágio final utiliza estimativa de true peak com interpolação 4×, margem adicional e atraso de aproximadamente 6–7 ms a 48 kHz; a recuperação lenta do ganho evita nivelar o áudio a cada batida. O teto nominal é −1,2 dBTP; nenhum limitador garante ausência de distorção no alto-falante ou amplificador físico. O resultado de uma gravação já no máximo digital não pode crescer indefinidamente sem reduzir dinâmica ou usar ganho físico.
+Cadeia: **modo musical opcional → EQ manual opcional → nivelador opcional → ganho adaptativo, volume e proteção antecipada de picos em um único estágio**. O estágio final utiliza estimativa de true peak com interpolação 4×, margem adicional e atraso de aproximadamente 6–7 ms a 48 kHz; a recuperação lenta do ganho evita nivelar o áudio a cada batida. O teto nominal é −1,2 dBTP; nenhum limitador garante ausência de distorção no alto-falante ou amplificador físico. O resultado de uma gravação já no máximo digital não pode crescer indefinidamente sem reduzir dinâmica ou usar ganho físico.
 
 Ao atualizar, a curva manual, o destino, a preferência de início e o reforço são preservados. Os novos modos começam desligados para permitir comparação direta. Se a interface antiga estiver aberta, ela se recarrega quando não há alterações pendentes.
 

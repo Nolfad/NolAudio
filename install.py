@@ -10,10 +10,10 @@ except ImportError:
  sys.exit(1)
 class Installer(W.QWidget):
  def __init__(self):
-  super().__init__();self.setWindowTitle('Instalar Open Audio Bridge');self.resize(500,270)
+  super().__init__();self.setWindowTitle('Instalar NolAudio');self.resize(500,270)
   layout=W.QVBoxLayout(self);layout.setContentsMargins(28,25,28,25);layout.setSpacing(18)
-  title=W.QLabel('Open Audio Bridge');title.setStyleSheet('font-size:24px;font-weight:600');layout.addWidget(title)
-  self.text=W.QLabel('Reforço de áudio com proteção de picos na própria saída do KDE. Você continua usando os mesmos dispositivos e controles de volume, sem saída ou controle extra.\n\nInstala apenas na sua conta e guarda a configuração anterior para restauração. As atualizações automáticas ficam ativadas; você pode desligá-las na aba Atualizações.');self.text.setWordWrap(True);layout.addWidget(self.text)
+  title=W.QLabel('NolAudio');title.setStyleSheet('font-size:24px;font-weight:600');layout.addWidget(title)
+  self.text=W.QLabel('Reforço de áudio com proteção de picos. Sistemas recentes usam a própria saída de áudio; versões antigas usam uma saída virtual de compatibilidade.\n\nInstala apenas na sua conta e guarda a configuração anterior para restauração. As atualizações automáticas ficam ativadas; você pode desligá-las na aba Atualizações.');self.text.setWordWrap(True);layout.addWidget(self.text)
   self.button=W.QPushButton('Instalar e ativar');layout.addWidget(self.button);self.button.clicked.connect(self.install)
   self.process=QtCore.QProcess(self);self.process.finished.connect(self.done)
   self.process.errorOccurred.connect(lambda _:self.failed(self.process.errorString()))
@@ -26,7 +26,7 @@ class Installer(W.QWidget):
  def failed(self,message):self.text.setText(message);self.button.setEnabled(True)
  def done(self,code,_):
   if code:self.failed(bytes(self.process.readAllStandardError()).decode(errors='replace'));return
-  self.text.setText('Instalado! Abra Open Audio Bridge pelo menu de aplicativos ou pelo ícone na bandeja.\nUse o volume do KDE normalmente. Fechar a janela mantém o processamento de áudio ativo.');self.button.setText('Abrir controle');self.button.setEnabled(True);self.button.clicked.disconnect();self.button.clicked.connect(self.open)
+  self.text.setText('Instalado! Abra NolAudio pelo menu de aplicativos ou pelo ícone na bandeja.\nUse o volume do sistema normalmente; no modo de compatibilidade, controle a saída NolAudio. Fechar a janela mantém o processamento de áudio ativo.');self.button.setText('Abrir controle');self.button.setEnabled(True);self.button.clicked.disconnect();self.button.clicked.connect(self.open)
  def open(self):
   subprocess.Popen([sys.executable,str(Path.home()/'.local/share/open-audio-bridge/app/gui.py')],start_new_session=True);W.QApplication.instance().quit()
 if __name__=='__main__':

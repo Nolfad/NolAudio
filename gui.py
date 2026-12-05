@@ -52,7 +52,7 @@ class UpdateNotifications(QtCore.QObject):
   for value in (self.ACTION,'Abrir atualizações','open-updates','Abrir atualizações'):actions.add(value,meta.QString)
   actions.endArray()
   message=QtDBus.QDBusMessage.createMethodCall(self.owner,self.PATH,self.SERVICE,'Notify')
-  message.setArguments(['Open Audio Bridge',arg(0,meta.UInt),'software-update-available',title,body,actions,{'desktop-entry':'open-audio-bridge'},15000])
+  message.setArguments(['NolAudio',arg(0,meta.UInt),'software-update-available',title,body,actions,{'desktop-entry':'open-audio-bridge'},15000])
   reply=self.bus.call(message,QtDBus.QDBus.Block,750)
   values=reply.arguments()
   if reply.type()!=QtDBus.QDBusMessage.ReplyMessage or reply.service()!=self.owner or reply.signature()!='u' or len(values)!=1 or type(values[0]) is not int or values[0]<=0:return False
@@ -80,12 +80,12 @@ class HeaderLine(W.QLabel):
 class Window(W.QMainWindow):
  restart_requested=QtCore.pyqtSignal(bool)
  def __init__(self,tray=True):
-  super().__init__();self.setWindowTitle('Open Audio Bridge');self.resize(810,680);self.busy=False;self.last={};self.queue=[];self.use_tray=tray;self.restart_pending=False;self.sound_revision=0
+  super().__init__();self.setWindowTitle('NolAudio');self.resize(810,680);self.busy=False;self.last={};self.queue=[];self.use_tray=tray;self.restart_pending=False;self.sound_revision=0
   icon=QtGui.QIcon.fromTheme('audio-volume-high')
   self.setWindowIcon(icon if not icon.isNull() else self.style().standardIcon(W.QStyle.SP_MediaVolume))
   body=W.QWidget();self.setCentralWidget(body);layout=W.QVBoxLayout(body);layout.setContentsMargins(28,24,28,24);layout.setSpacing(16)
   title=W.QLabel('Seu volume, do jeito certo');title.setStyleSheet('font-size:23px;font-weight:600');layout.addWidget(title)
-  subtitle=W.QLabel('Processamento musical e ganho adaptativo na própria saída do KDE.');subtitle.setWordWrap(True);layout.addWidget(subtitle)
+  self.subtitle=W.QLabel('Processamento sonoro e ganho adaptativo na própria saída do sistema.');self.subtitle.setWordWrap(True);layout.addWidget(self.subtitle)
   header=W.QVBoxLayout();header.setContentsMargins(0,0,0,0);header.setSpacing(0)
   self.status_label=HeaderLine('Verificando áudio…');self.destination_label=HeaderLine('Verificando saída…')
   header.addWidget(self.status_label);header.addWidget(self.destination_label);layout.addLayout(header)
@@ -97,7 +97,7 @@ class Window(W.QMainWindow):
   self.mute=W.QCheckBox('Silenciar');layout.addWidget(self.mute)
   drive_row=W.QFormLayout();self.drive=W.QDoubleSpinBox();self.drive.setRange(0,18);self.drive.setSuffix(' dB');self.drive.setDecimals(1);self.drive.setValue(18);drive_row.addRow('Reforço máximo adaptativo',self.drive);layout.addLayout(drive_row)
   drive_note=W.QLabel('O reforço usa a margem disponível do áudio. Uma única proteção antecipada de picos preserva a dinâmica e evita esmagar graves e agudos. Fontes já fortes recebem menos ganho.');drive_note.setWordWrap(True);layout.addWidget(drive_note)
-  note=W.QLabel('Este é o mesmo volume da saída no KDE, sem controle ou saída extra.\nPadrão do sistema acompanha a saída escolhida no KDE. Uma saída fixa recebe o efeito sem mudar a saída padrão.\nFechar esta janela mantém o ícone na bandeja e o áudio ativo.');note.setWordWrap(True);note.setStyleSheet('color:#888;');layout.addWidget(note)
+  self.volume_note=W.QLabel('Este é o mesmo volume da saída no sistema, sem controle ou saída extra.\nPadrão do sistema acompanha a saída escolhida no sistema. Uma saída fixa recebe o efeito sem mudar a saída padrão.\nFechar esta janela mantém o ícone na bandeja e o áudio ativo.');self.volume_note.setWordWrap(True);self.volume_note.setStyleSheet('color:#888;');layout.addWidget(self.volume_note)
   layout.addStretch();layout=outer;self.build_music();self.build_equalizer();self.build_updates();self.build_settings();buttons=W.QHBoxLayout();self.toggle=W.QPushButton('Ativar');self.refresh_button=W.QPushButton('Atualizar saídas');buttons.addWidget(self.toggle);buttons.addWidget(self.refresh_button);buttons.addStretch();layout.addLayout(buttons)
   self.action=QtCore.QProcess(self);self.action.finished.connect(self.action_done);self.action.errorOccurred.connect(self.process_error)
   self.reader=QtCore.QProcess(self);self.reader.finished.connect(self.status_done)
@@ -111,7 +111,7 @@ class Window(W.QMainWindow):
   self.mute.toggled.connect(lambda v:self.execute('mute','1' if v else '0'))
   self.toggle.clicked.connect(lambda:self.execute('disable' if self.last.get('enabled') else 'enable'))
   self.refresh_button.clicked.connect(self.refresh);self.remove.clicked.connect(self.uninstall)
-  self.tray=W.QSystemTrayIcon(self.windowIcon(),self);menu=W.QMenu();menu.addAction('Abrir controle',self.show_window);menu.addAction('Atualizações',self.show_updates);menu.addAction('Sair da interface',self.quit_ui);self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.show_window() if reason==W.QSystemTrayIcon.Trigger else None);self.tray.setToolTip('Open Audio Bridge')
+  self.tray=W.QSystemTrayIcon(self.windowIcon(),self);menu=W.QMenu();menu.addAction('Abrir controle',self.show_window);menu.addAction('Atualizações',self.show_updates);menu.addAction('Sair da interface',self.quit_ui);self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.show_window() if reason==W.QSystemTrayIcon.Trigger else None);self.tray.setToolTip('NolAudio')
   self.update_notifications=UpdateNotifications(self);self.update_notifications.opened.connect(self.show_updates)
   if self.use_tray:self.tray.show()
   self.meter=meter_ui.SpectrumController(ROOT,self.eq_sliders,self)
@@ -134,7 +134,7 @@ class Window(W.QMainWindow):
   self.startup=W.QCheckBox('Iniciar com o sistema');self.startup.setChecked(True);layout.addWidget(self.startup)
   note=W.QLabel('Inicia o ícone na bandeja ao entrar na sua conta e retoma o processamento se ele estiver ativado. Desmarcar vale para a próxima sessão e não interrompe o áudio atual. Você pode abrir o programa pelo menu quando quiser.');note.setWordWrap(True);layout.addWidget(note)
   layout.addStretch()
-  remove_note=W.QLabel('Desinstalar remove o Open Audio Bridge da sua conta e restaura a configuração de áudio anterior.');remove_note.setWordWrap(True);layout.addWidget(remove_note)
+  remove_note=W.QLabel('Desinstalar remove o NolAudio da sua conta e restaura a configuração de áudio anterior.');remove_note.setWordWrap(True);layout.addWidget(remove_note)
   self.remove=W.QPushButton('Desinstalar');layout.addWidget(self.remove)
   self.tabs.addTab(self.settings_page,'Configurações')
   self.startup.toggled.connect(lambda enabled:self.execute('set-startup','1' if enabled else '0'))
@@ -184,13 +184,13 @@ class Window(W.QMainWindow):
   self.restart_requested.emit(self.isVisible())
  def build_music(self):
   page=W.QWidget();layout=W.QVBoxLayout(page);layout.setSpacing(16)
-  heading=W.QLabel('Experiência musical');heading.setStyleSheet('font-size:18px;font-weight:600');layout.addWidget(heading)
+  heading=W.QLabel('Experiência sonora');heading.setStyleSheet('font-size:18px;font-weight:600');layout.addWidget(heading)
   form=W.QFormLayout();self.music_mode=W.QComboBox()
   for key,(label,_) in sound.MUSIC_MODES.items():self.music_mode.addItem(label,key)
   form.addRow('Modo de áudio',self.music_mode)
   self.width=W.QSpinBox();self.width.setRange(0,25);self.width.setSuffix('%');self.width.setToolTip('Expande apenas a componente estéreo acima dos graves, sem criar som espacial multicanal.');form.addRow('Amplitude estéreo',self.width);layout.addLayout(form)
   text=W.QLabel('Música — Quente: reforço adaptativo e suave de graves e detalhes.\nEletrônica: mais presença nos graves e definição dos agudos.\nSem processamento musical: mantém o timbre original, além do equalizador manual se estiver habilitado.');text.setWordWrap(True);layout.addWidget(text)
-  note=W.QLabel('Os modos analisam o conteúdo e moderam o reforço extra quando a música já possui energia nessa faixa. A amplitude estéreo mantém os graves centrados e não altera gravações mono. Os ajustes de equalização manual continuam independentes.');note.setWordWrap(True);layout.addWidget(note);layout.addStretch();self.tabs.addTab(page,'Experiência musical')
+  note=W.QLabel('Os modos musicais preservam a dinâmica. Para reduzir diferenças de volume entre trechos baixos e altos, ative o nivelador na aba Equalizador. Os ajustes de timbre e amplitude estéreo continuam independentes.');note.setWordWrap(True);layout.addWidget(note);layout.addStretch();self.tabs.addTab(page,'Experiência sonora')
   self.music_mode.activated.connect(self.music_changed);self.width.valueChanged.connect(self.width_changed)
  def music_changed(self,index):
   self.sound_state['music_mode']=self.music_mode.itemData(index);self.sound_edited()
@@ -199,6 +199,7 @@ class Window(W.QMainWindow):
  def build_equalizer(self):
   self.sound_state=sound.normalize();page=W.QWidget();self.eq_page=page;layout=W.QVBoxLayout(page);layout.setSpacing(16)
   self.eq_enabled=W.QCheckBox('Ativar equalizador de timbre');layout.addWidget(self.eq_enabled)
+  self.leveling=W.QCheckBox('Nivelar volume automaticamente');self.leveling.setToolTip('Aumenta trechos baixos e reduz efeitos fortes. Funciona com qualquer preset, mesmo sem equalização. Ativo por padrão ao selecionar Filme.');layout.addWidget(self.leveling)
   row=W.QFormLayout();self.eq_preset=W.QComboBox()
   for key,(label,_) in sound.PRESETS.items():self.eq_preset.addItem(label,key)
   self.eq_preset.addItem('Personalizado','custom');row.addRow('Preset',self.eq_preset);layout.addLayout(row)
@@ -213,7 +214,7 @@ class Window(W.QMainWindow):
   layout.addLayout(bars)
   meter_note=W.QLabel('Faixas coloridas: energia do áudio (−80 a 0 dBFS) · Cursores: ganho em dB');meter_note.setWordWrap(True);layout.addWidget(meter_note)
   note=W.QLabel('Bandas em Hz · ajuste de −6 a +6 dB.\nO equalizador muda o timbre antes da proteção de picos. Reforços fortes usam mais margem digital; desligar aqui guarda a curva manual e não desativa o modo musical.');note.setWordWrap(True);layout.addWidget(note)
-  self.tabs.addTab(page,'Equalizador');self.eq_enabled.toggled.connect(self.eq_toggled);self.eq_preset.activated.connect(self.preset_changed)
+  self.tabs.addTab(page,'Equalizador');self.eq_enabled.toggled.connect(self.eq_toggled);self.leveling.toggled.connect(self.leveling_toggled);self.eq_preset.activated.connect(self.preset_changed)
   self.eq_animation=QtCore.QVariantAnimation(self);self.eq_animation.setDuration(480);self.eq_animation.setStartValue(0.);self.eq_animation.setEndValue(1.);self.eq_animation.setEasingCurve(QtCore.QEasingCurve.InOutCubic);self.eq_animation.valueChanged.connect(self.animate_bands);self.eq_animation.finished.connect(self.clear_visual_animation)
   self.sync_sound(None)
  def sync_sound(self,value,animate=False):
@@ -223,7 +224,7 @@ class Window(W.QMainWindow):
   self.sound_state=sound.normalize(value)
   self.music_mode.blockSignals(True);self.music_mode.setCurrentIndex(self.music_mode.findData(self.sound_state['music_mode']));self.music_mode.blockSignals(False)
   self.width.blockSignals(True);self.width.setValue(round(self.sound_state['width']));self.width.blockSignals(False)
-  for widget,value in [(self.drive,self.sound_state['drive_db']),(self.eq_enabled,self.sound_state['eq_enabled'])]:
+  for widget,value in [(self.drive,self.sound_state['drive_db']),(self.eq_enabled,self.sound_state['eq_enabled']),(self.leveling,self.sound_state['leveling'])]:
    widget.blockSignals(True)
    if widget is self.drive:widget.setValue(value)
    else:widget.setChecked(value)
@@ -254,8 +255,14 @@ class Window(W.QMainWindow):
   self.sound_state['eq_enabled']=enabled
   for slider in self.eq_sliders:slider.setEnabled(enabled and self.sound_editable())
   self.sound_edited()
+ def leveling_toggled(self,enabled):
+  self.sound_state['leveling']=enabled;self.sound_edited()
  def preset_changed(self,index):
-  config=dict(self.sound_state,preset=self.eq_preset.itemData(index),eq_enabled=True);self.sync_sound(config,animate=True);self.sound_edited()
+  preset=self.eq_preset.itemData(index);config=dict(self.sound_state,preset=preset,eq_enabled=True)
+  # Cinema defaults to leveling; music presets retain their original dynamics
+  # until explicitly enabled. Custom edits preserve the user's current choice.
+  if preset!='custom':config['leveling']=preset=='movie'
+  self.sync_sound(config,animate=True);self.sound_edited()
  def band_changed(self,index,value):
   if self.eq_animation.state()==QtCore.QAbstractAnimation.Running:
    self.eq_animation.stop();self.clear_visual_animation();self.sound_state['bands']=[slider.value()/2 for slider in self.eq_sliders]
@@ -269,7 +276,7 @@ class Window(W.QMainWindow):
  def controls(self,enabled):
   for x in [self.device,self.curve,self.slider,self.mute,self.toggle,self.remove,self.update_auto,self.update_notify,self.update_button,self.startup]:x.setEnabled(enabled)
   editable=enabled or (self.busy and self.sound_editable())
-  for x in [self.drive,self.eq_enabled,self.eq_preset,self.music_mode,self.width]:x.setEnabled(editable)
+  for x in [self.drive,self.eq_enabled,self.leveling,self.eq_preset,self.music_mode,self.width]:x.setEnabled(editable)
   for slider in self.eq_sliders:slider.setEnabled(editable and self.eq_enabled.isChecked())
  def volume_changed(self,value):
   self.number.setText(f'{value}%');self.volume_timer.start(180)
@@ -300,13 +307,16 @@ class Window(W.QMainWindow):
   try:data=json.loads(bytes(self.reader.readAllStandardOutput()))
   except (ValueError,UnicodeError):return
   self.last=data;self.sync_meter();self.sync_updates(data)
+  legacy=data.get('routing')=='legacy'
+  self.subtitle.setText('Modo de compatibilidade — processamento em uma saída virtual.' if legacy else 'Processamento sonoro e ganho adaptativo na própria saída do sistema.')
+  self.volume_note.setText('NolAudio é a saída virtual que recebe o áudio. Use o volume dela e escolha aqui o dispositivo físico. O volume e o mudo físicos permanecem sob seu controle, sem aumento automático.\nFechar a janela mantém o processamento ativo.' if legacy else 'Este é o mesmo volume da saída no sistema, sem controle ou saída extra.\nPadrão do sistema acompanha a saída escolhida no sistema. Uma saída fixa recebe o efeito sem mudar a saída padrão.\nFechar esta janela mantém o ícone na bandeja e o áudio ativo.')
   self.startup.blockSignals(True);self.startup.setChecked(data.get('autostart',True));self.startup.blockSignals(False)
   target=data.get('target') or 'default';description=data.get('resolved_description') or data.get('resolved_target') or target
   destination=('Padrão do sistema' if target=='default' else 'Saída fixa')+(' — '+description if data.get('connected') else ' — saída indisponível')
   self.destination_label.setText(destination)
   if data.get('error'):self.status_label.setText('Áudio indisponível: '+data['error']);return
   effect='● Ativo' if data.get('active') else 'Aguardando saída' if data.get('enabled') and not data.get('connected') else 'Efeito indisponível' if data.get('enabled') else 'Desativado — áudio original'
-  self.status_label.setText(effect)
+  self.status_label.setText(effect+(' — compatibilidade' if legacy else '')+(' · saída física silenciada' if legacy and data.get('hardware_mute') else ''))
   self.toggle.setText('Desativar' if data.get('enabled') else 'Ativar')
   self.device.blockSignals(True);self.device.clear();self.device.addItem('Padrão do sistema','default')
   for item in data.get('devices',[]):self.device.addItem(item['description'],item['name'])
@@ -319,7 +329,7 @@ class Window(W.QMainWindow):
   self.mute.blockSignals(True);self.mute.setChecked(data.get('mute',False));self.mute.blockSignals(False)
   if self.status_sound_revision==self.sound_revision and not self.sound_timer.isActive() and not any(command=='set-sound' for command,_ in self.queue) and self.eq_animation.state()!=QtCore.QAbstractAnimation.Running and not any(slider.isSliderDown() for slider in self.eq_sliders):self.sync_sound(data.get('sound'))
  def uninstall(self):
-  if W.QMessageBox.question(self,'Desinstalar Open Audio Bridge','Desinstalar e restaurar a configuração de áudio anterior?',W.QMessageBox.Yes|W.QMessageBox.No)==W.QMessageBox.Yes:self.execute('uninstall')
+  if W.QMessageBox.question(self,'Desinstalar NolAudio','Desinstalar e restaurar a configuração de áudio anterior?',W.QMessageBox.Yes|W.QMessageBox.No)==W.QMessageBox.Yes:self.execute('uninstall')
  def closeEvent(self,event):
   if self.pending_changes():
    event.ignore();self.status_label.setText('Aguarde o ajuste terminar antes de fechar.');return
@@ -339,7 +349,7 @@ def restart_interface(window,app,server,server_name,visible):
  window.timer.stop();window.tray.hide();app.quit()
 
 def main():
- app=W.QApplication(sys.argv);app.setApplicationName('Open Audio Bridge');app.setOrganizationName('Open Audio Bridge')
+ app=W.QApplication(sys.argv);app.setApplicationName('NolAudio');app.setOrganizationName('Open Audio Bridge')
  server=None;server_name=None
  if '--screenshot' not in sys.argv:
   import os

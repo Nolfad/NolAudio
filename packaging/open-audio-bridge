@@ -27,10 +27,13 @@ def entrypoint(home):
     state = home / '.local/state/open-audio-bridge-desktop'
     try:
         settings = json.loads((state / 'settings.json').read_text(encoding='utf-8'))
-        baseline = json.loads((state / 'native-baseline.json').read_text(encoding='utf-8'))
-        managed = (isinstance(settings, dict) and settings.get('routing') == 'native'
-                   and isinstance(baseline, dict) and isinstance(baseline.get('files'), dict))
-        if (managed and all((app / name).is_file() for name in REQUIRED)
+        routing = settings.get('routing') if isinstance(settings, dict) else None
+        if routing not in ('native', 'legacy'):
+            return PACKAGE / 'install.py'
+        baseline = json.loads((state / ('native-baseline.json' if routing == 'native' else 'baseline.json')).read_text(encoding='utf-8'))
+        managed = isinstance(baseline, dict) and isinstance(baseline.get('files'), dict)
+        required = REQUIRED + (('legacy.py',) if routing == 'legacy' else ())
+        if (managed and all((app / name).is_file() for name in required)
                 and version(app / 'bridge.py') >= version(PACKAGE / 'bridge.py')):
             return app / 'gui.py'
     except (OSError, ValueError, SyntaxError):

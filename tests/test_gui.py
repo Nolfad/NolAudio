@@ -42,6 +42,22 @@ class GuiTests(unittest.TestCase):
   self.assertEqual(calls[-1]['drive_db'],9);self.assertEqual(calls[-1]['width'],12)
   self.assertEqual(calls[-1]['music_mode'],'warm');self.assertEqual(calls[-1]['bands'][0],-2)
   self.assertEqual(json.loads(state.read_text())['sound'],calls[-1])
+ def test_leveling_checkbox_independent_and_movie_defaults_on(self):
+  window,state=self.native_window(sound={'eq_enabled':True,'preset':'rock','drive_db':7})
+  self.assertFalse(window.leveling.isChecked());window.leveling.setChecked(True);wait(.65)
+  saved=json.loads(state.read_text())['sound'];self.assertTrue(saved['leveling']);self.assertEqual(saved['preset'],'rock');self.assertEqual(saved['drive_db'],7)
+  window.eq_enabled.setChecked(False);wait(.65);self.assertTrue(json.loads(state.read_text())['sound']['leveling'])
+  index=window.eq_preset.findData('movie');window.eq_preset.setCurrentIndex(index);window.eq_preset.activated.emit(index);wait(.65)
+  self.assertTrue(window.leveling.isChecked());self.assertTrue(json.loads(state.read_text())['sound']['leveling'])
+  window.leveling.setChecked(False);wait(.65);self.assertFalse(json.loads(state.read_text())['sound']['leveling']);self.assertEqual(json.loads(state.read_text())['sound']['preset'],'movie')
+  index=window.eq_preset.findData('music');window.eq_preset.setCurrentIndex(index);window.eq_preset.activated.emit(index);wait(.65);self.assertFalse(window.leveling.isChecked())
+  index=window.eq_preset.findData('movie');window.eq_preset.setCurrentIndex(index);window.eq_preset.activated.emit(index);wait(.65);self.assertTrue(window.leveling.isChecked())
+ def test_legacy_status_explains_virtual_output(self):
+  window,_=self.native_window(routing='legacy',resolved_target='oab_output',resolved_description='Alto-falantes',hardware_mute=True)
+  self.assertEqual(window.windowTitle(),'NolAudio')
+  self.assertIn('compatibilidade',window.status_label.text().lower())
+  self.assertIn('saída física silenciada',window.status_label.full_text.lower())
+  self.assertIn('virtual',window.volume_note.text().lower())
  def test_preset_animates_intermediate_bars_without_extra_sound_commands(self):
   window,state=self.native_window()
   index=window.eq_preset.findData('rock');signals=[];window.eq_sliders[0].valueChanged.connect(signals.append)

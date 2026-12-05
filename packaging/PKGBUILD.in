@@ -3,12 +3,12 @@
 pkgname=open-audio-bridge-installer
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc='Graphical per-user installer for Open Audio Bridge'
+pkgdesc='Graphical per-user installer for NolAudio (formerly Open Audio Bridge)'
 arch=('any')
 url='https://github.com/Nolfad/open-audio-bridge'
 license=('MIT')
 depends=('python>=3.10' 'python-pyqt5' 'qt5-wayland' 'gcc' 'glibc'
-         'pipewire>=1:1.6' 'pipewire-audio>=1:1.6' 'wireplumber>=0.5.15'
+         'pipewire>=1:1.0' 'pipewire-audio>=1:1.0' 'wireplumber>=0.4'
          'pipewire-pulse' 'libpulse' 'systemd')
 options=('!strip')
 source=("$url/releases/download/v$pkgver/open-audio-bridge-$pkgver.zip")

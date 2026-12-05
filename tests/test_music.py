@@ -27,6 +27,14 @@ def amplitude(samples, frequency, rate):
     return 2 * math.hypot(a, b) / len(tail)
 
 
+def rms(samples):
+    return math.sqrt(sum(x*x for x in samples) / len(samples))
+
+
+def db(ratio):
+    return 20 * math.log10(ratio)
+
+
 @unittest.skipUnless(shutil.which('gcc'), 'gcc required for DSP tests')
 class MusicTests(unittest.TestCase):
     @classmethod
@@ -176,6 +184,83 @@ class MusicTests(unittest.TestCase):
         l,r=self.render(x,mode=float('nan'),width=float('inf'))
         self.assertEqual(l[1:4],[0.,0.,0.])
         self.assertEqual(l[4],ct.c_float(.1).value)
+
+    def test_cinema_narrows_dialogue_effect_contrast_and_recovers(self):
+        rate = 24000
+        seconds = 2
+        quiet = tone_mix(rate, seconds, [(240, .018), (700, .02), (1900, .012)])
+        loud = tone_mix(rate, seconds, [(70, .55), (900, .22), (4400, .12)])
+        x = quiet + loud + quiet + loud
+        y, _ = self.render(x, mode=3, rate=rate, blocks=[251, 1024, 17])
+        quiet_db = db(rms(quiet))
+        loud_db = db(rms(loud))
+        contrast = loud_db - quiet_db
+        levels = [db(rms(y[i*seconds*rate + rate:(i+1)*seconds*rate])) for i in range(4)]
+        self.assertGreater(levels[0]-quiet_db, 5.)
+        self.assertLess(levels[1]-loud_db, -5.)
+        self.assertLess(levels[1]-levels[0], contrast-12.)
+        # Gain recovers promptly enough for a dialogue scene after an effect.
+        self.assertGreater(levels[2]-quiet_db, 5.)
+        self.assertLess(abs(levels[2]-levels[0]), 1.)
+        self.assertLess(abs(levels[3]-levels[1]), 1.)
+        self.assertLessEqual(max(map(abs, y)), .55+1.e-6)
+
+    def test_cinema_is_stereo_linked_and_leaves_silence_and_noise_floor_alone(self):
+        rate = 24000
+        left = tone_mix(rate, 2, [(1000, .04)]) + tone_mix(rate, 2, [(100, .9)])
+        right = [v * .27 for v in left]
+        l, r = self.render(left, right, mode=3, rate=rate)
+        self.assertLess(max(abs(b*.27-a) for a,b in zip(r,l)), 1.e-6)
+        self.assertLessEqual(max(map(abs,l+r)), .55+1.e-6)
+        for level in (0., 1.e-5):
+            quiet = tone_mix(rate, 2, [(1000, level)])
+            a, b = self.render(quiet, mode=3, rate=rate)
+            self.assertLessEqual(max(map(abs,a+b)), level*1.02)
+
+    def test_cinema_mode_is_block_consistent_and_returns_to_exact_bypass(self):
+        rate = 24000
+        x = tone_mix(rate, 2, [(997, .04)]) + tone_mix(rate, 2, [(80, .7)])
+        l, r = self.render(x, mode=3, rate=rate)
+        self.assertEqual((l,r), self.render(x, mode=3, rate=rate, blocks=[31, 511, 997]))
+        signal = [.04] * (4*rate)
+        l,_ = self.render(signal, mode=3, rate=rate, blocks=[rate], changes={2*rate:{0:0}})
+        self.assertGreater(l[2*rate-1], .05)
+        self.assertLess(max(abs(a-b) for a,b in zip(l[1:],l)), .0005)
+        self.assertEqual(l[-1], ct.c_float(.04).value)
+
+    def test_cinema_is_sample_rate_consistent_and_handles_pathological_samples(self):
+        levels=[]
+        for rate in (24000, 48000):
+            x = tone_mix(rate, 2, [(240, .018), (700, .02), (1900, .012)])
+            y, _ = self.render(x, mode=3, rate=rate)
+            levels.append(db(rms(y[rate:])))
+        self.assertLess(abs(levels[0]-levels[1]), .15)
+        x = [0., float('nan'), float('inf'), -float('inf'), .1, 3.4028234e38, -.1] * 300
+        left,right = self.render(x, mode=3, width=25)
+        self.assertTrue(all(math.isfinite(v) for v in left+right))
+        self.assertLessEqual(max(map(abs,left+right)), .55+1.e-6)
+
+    def test_cinema_with_clean_gain_keeps_true_peak_protection_and_limits_contrast(self):
+        from test_clean import CleanGainTests, delay_samples, PEAK
+        rate = 24000
+        quiet = tone_mix(rate, 3, [(240, .018), (700, .02), (1900, .012)])
+        loud = tone_mix(rate, 3, [(70, .55), (900, .22), (4400, .12)])
+        source = quiet + loud + quiet
+        movie, _ = self.render(source, mode=3, rate=rate)
+        clean = CleanGainTests()
+        clean.setUpClass()
+        try:
+            before, _ = clean.render(source, rate=rate, volumes=(.6,.6), blocks=[512])
+            after, _ = clean.render(movie, rate=rate, volumes=(.6,.6), blocks=[511])
+        finally:
+            clean.tearDownClass()
+        delay = delay_samples(rate)
+        def level(samples, scene):
+            start = (scene*3+2)*rate + delay
+            return db(rms(samples[start:min((scene*3+3)*rate + delay, len(samples))]))
+        self.assertLess(level(after,1)-level(after,2), level(before,1)-level(before,2)-8.)
+        self.assertLessEqual(max(map(abs,after)),PEAK+1.e-6)
+        self.assertTrue(all(math.isfinite(v) for v in after))
 
 
 if __name__=='__main__':

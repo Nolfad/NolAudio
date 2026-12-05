@@ -27,6 +27,13 @@ class UpdaterTests(unittest.TestCase):
    with self.assertRaisesRegex(ValueError,'native_volume.py'):updater.extract_release(package,Path(folder)/'missing',version)
    package.write_bytes(self.archive(version,extras={'open-audio-bridge-'+version+'/native_volume.py':'# fixture'}))
    self.assertTrue((updater.extract_release(package,Path(folder)/'complete',version)/'native_volume.py').is_file())
+ def test_compatibility_release_requires_legacy_module(self):
+  with tempfile.TemporaryDirectory() as folder:
+   version='1.1.0';root='open-audio-bridge-'+version+'/';package=Path(folder)/'new.zip'
+   extras={root+'native_volume.py':'# fixture'};package.write_bytes(self.archive(version,extras=extras))
+   with self.assertRaisesRegex(ValueError,'legacy.py'):updater.extract_release(package,Path(folder)/'missing',version)
+   extras[root+'legacy.py']='# fixture';package.write_bytes(self.archive(version,extras=extras))
+   self.assertTrue((updater.extract_release(package,Path(folder)/'complete',version)/'legacy.py').is_file())
  def test_notification_fallback_only_when_tray_cannot_deliver(self):
   with mock.patch.object(updater,'notify_running_gui',return_value=True) as tray,mock.patch.object(updater.b,'run') as run:
    self.assertTrue(updater.send_notification('1.0.1',False));tray.assert_called_once_with('1.0.1',False);run.assert_not_called()
@@ -107,6 +114,23 @@ class UpdateFlowTests(unittest.TestCase):
   if url==updater.API:return json.dumps(self.release).encode()
   if url.endswith('SHA256SUMS'):return (hashlib.sha256(self.blob).hexdigest()+'  open-audio-bridge-0.6.0.zip\n').encode()
   return self.blob
+ def test_managed_legacy_install_recognized_but_missing_baseline_rejected(self):
+  (self.state/'settings.json').write_text('{"routing":"legacy","enabled":false}')
+  self.assertFalse(updater.installed())
+  (self.state/'baseline.json').write_text('{"files":{}}')
+  self.assertTrue(updater.installed())
+  (self.state/'settings.json').write_text('{"routing":"unknown"}')
+  self.assertFalse(updater.installed())
+ def test_legacy_updater_records_restoration_in_legacy_baseline_only(self):
+  (self.state/'settings.json').write_text('{"routing":"legacy","enabled":false}')
+  (self.state/'baseline.json').write_text('{"files":{}}')
+  native_before=(self.state/'native-baseline.json').read_bytes()
+  with mock.patch.object(updater,'SERVICE',self.root/'update.service'),mock.patch.object(updater,'TIMER',self.root/'update.timer'),mock.patch.object(updater.b,'run'),mock.patch.object(updater,'sync_schedule'):
+   updater.setup()
+  self.assertEqual((self.state/'native-baseline.json').read_bytes(),native_before)
+  saved=json.loads((self.state/'baseline.json').read_text())['files']
+  self.assertIn(str(self.root/'update.service'),saved);self.assertIn(str(updater.PREFS),saved)
+
  def test_opt_out_does_not_connect(self):
   updater.b.save(updater.PREFS,{'automatic':False,'notifications':False})
   with mock.patch.object(updater,'download',side_effect=AssertionError('must not connect')):updater.check_apply()

@@ -5,7 +5,7 @@ import bridge,native,sound
 
 class SoundTests(unittest.TestCase):
  def test_default_keeps_existing_sound(self):
-  self.assertEqual(sound.normalize(None),{'drive_db':18.,'eq_enabled':False,'preset':'flat','bands':[0.]*10,'music_mode':'off','width':0.0})
+  self.assertEqual(sound.normalize(None),{'drive_db':18.,'eq_enabled':False,'preset':'flat','bands':[0.]*10,'music_mode':'off','width':0.0,'leveling':False})
   graph=bridge.make_graph(Path('.'))
   self.assertEqual([n['name'] for n in graph['nodes']],['volume'])
   self.assertEqual(graph['inputs'],['volume:Input L','volume:Input R'])
@@ -40,6 +40,23 @@ class SoundTests(unittest.TestCase):
   self.assertIn({'output':'tone:Out 2','input':'volume:Input R'},g['links'])
   self.assertEqual(g['outputs'],['volume:Output L','volume:Output R'])
   self.assertEqual(state['bands'],list(sound.PRESETS['rock'][1]))
+ def test_leveler_is_independent_of_eq_and_existing_modes(self):
+  state=sound.normalize({'leveling':True,'eq_enabled':False,'preset':'rock','drive_db':9,'width':0})
+  self.assertTrue(state['leveling']);self.assertEqual(state['music_mode'],'off');self.assertEqual(state['preset'],'rock');self.assertFalse(state['eq_enabled'])
+  graph=bridge.make_graph(Path('.'),'boost',state)
+  self.assertEqual([node['name'] for node in graph['nodes']],['leveler','volume'])
+  self.assertEqual(graph['nodes'][0]['control']['Mode'],3.)
+  self.assertEqual(graph['nodes'][1]['control']['Drive (dB)'],9.)
+  self.assertEqual(graph['nodes'][1]['control']['Ceiling (dB)'],-1.2)
+ def test_leveler_defaults_for_movie_and_allows_manual_override(self):
+  self.assertTrue(sound.normalize({'preset':'movie','eq_enabled':True})['leveling'])
+  self.assertFalse(sound.normalize({'preset':'movie','eq_enabled':True,'leveling':False})['leveling'])
+  self.assertFalse(sound.normalize({'preset':'music','eq_enabled':True})['leveling'])
+  with self.assertRaises(ValueError):sound.normalize({'leveling':'true'})
+  graph=bridge.make_graph(Path('.'),'boost',{'music_mode':'warm','eq_enabled':True,'preset':'rock','leveling':True})
+  self.assertEqual([n['name'] for n in graph['nodes']],['music','tone','leveler','volume'])
+  self.assertIn({'output':'tone:Out 1','input':'leveler:Input L'},graph['links'])
+  self.assertIn({'output':'leveler:Output R','input':'volume:Input R'},graph['links'])
  def test_custom_curve_and_independent_bypass(self):
   bands=[-2,-1,0,1,2,3,2,1,0,-1]
   state=sound.normalize({'drive_db':9,'eq_enabled':False,'preset':'custom','bands':bands})

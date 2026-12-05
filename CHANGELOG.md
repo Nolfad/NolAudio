@@ -1,3 +1,9 @@
+# 1.1.0 — 05/12/2026
+
+- **NolAudio** é o novo nome do Open Audio Bridge. O canal de atualização, identificadores dos pacotes e configurações existentes são preservados.
+- Novo **Nivelar volume automaticamente**, na aba Equalizador: reduz a diferença entre falas baixas, música e efeitos intensos. Disponível em qualquer preset, mesmo sem equalização de timbre; ativa por padrão ao selecionar Filme, e pode ser desligado manualmente. Os modos musicais, o equalizador e a proteção antecipada de picos continuam independentes.
+- Modo de compatibilidade para PipeWire 1.0+ e WirePlumber 0.4+ (incluindo a pilha de áudio do Pop!_OS 22.04), com saída virtual NolAudio e processamento equivalente. Sistemas recentes continuam usando a integração nativa em PipeWire 1.6+ e WirePlumber 0.5.15+. Não instala repositórios de áudio externos.
+
 # 1.0.3 — 04/12/2026
 
 - Corrige a abertura indevida da janela do OAB ao clicar em notificações de outros aplicativos no KDE/Qt 5. Os avisos de atualização usam o identificador retornado pelo servidor de notificações e só aceitam as próprias ações; o clique no ícone da bandeja continua funcionando normalmente.

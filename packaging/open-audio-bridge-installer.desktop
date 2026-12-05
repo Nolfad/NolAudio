@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Install or update Open Audio Bridge
-Name[pt_BR]=Instalar ou atualizar Open Audio Bridge
-Comment=Install or open Open Audio Bridge in your account
-Comment[pt_BR]=Instalar ou abrir Open Audio Bridge na sua conta
+Name=Install or update NolAudio
+Name[pt_BR]=Instalar ou atualizar NolAudio
+Comment=Install or open NolAudio in your account
+Comment[pt_BR]=Instalar ou abrir NolAudio na sua conta
 Exec=/usr/bin/open-audio-bridge
 Icon=audio-volume-high
 Terminal=false

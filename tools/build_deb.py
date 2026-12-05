@@ -58,12 +58,12 @@ def build_deb(stage, source_paths, version, output):
             f'Package: {PACKAGE}\nVersion: {version}\nArchitecture: all\n'
             'Maintainer: Nolfad <30302179+Nolfad@users.noreply.github.com>\n'
             'Section: sound\nPriority: optional\n'
-            'Depends: python3 (>= 3.10), python3-pyqt5, gcc, libc6-dev | libc-dev, pipewire (>= 1.6), '
-            'wireplumber (>= 0.5.15), pipewire-pulse, pipewire-bin, pulseaudio-utils, systemd\n'
+            'Depends: python3 (>= 3.10), python3-pyqt5, gcc, libc6-dev | libc-dev, pipewire (>= 1.0), '
+            'wireplumber (>= 0.4), pipewire-pulse, pipewire-bin, pulseaudio-utils, systemd\n'
             f'Installed-Size: {(size + 1023) // 1024}\n'
-            'Description: Bootstrap installer for Open Audio Bridge\n'
+            'Description: Bootstrap installer for NolAudio (formerly Open Audio Bridge)\n'
             ' Installs source and a launcher for a separate per-user audio application.\n'
-            ' Run Open Audio Bridge from the desktop menu to install in your account.\n'
+            ' Run the NolAudio installer from the desktop menu to install in your account.\n'
             ' Runtime updates are managed by the application, independently of dpkg.\n'
             ' Removing this package does not remove per-user applications or settings.\n',
             encoding='utf-8',
