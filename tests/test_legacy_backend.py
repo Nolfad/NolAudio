@@ -65,7 +65,7 @@ class LegacyGraphTests(unittest.TestCase):
                            {'eq_enabled':True,'preset':'movie','music_mode':'warm','leveling':True})
         nodes={x['name']:x for x in graph['nodes']}
         self.assertEqual(nodes['music']['control']['Mode'],1.)
-        self.assertEqual(nodes['volume']['label'],'oab_leveling_dialogue_gain')
+        self.assertEqual(nodes['volume']['label'],'oab_lsp_film_dialogue_gain')
         self.assertNotIn('leveler',nodes)
         self.assertNotIn('dialogue',nodes)
         self.assertNotIn('tone',nodes)

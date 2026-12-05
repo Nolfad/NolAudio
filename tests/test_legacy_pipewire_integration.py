@@ -82,6 +82,7 @@ class LegacyPipeWireIntegration(unittest.TestCase):
         for stem in ('clean', 'music'):
             (self.work / 'lib').mkdir(exist_ok=True)
             subprocess.run(['gcc', '-O2', '-fPIC', '-shared', '-Wall', '-Wextra', '-Werror', '-std=c11', str(source / f'src/oab_{stem}.c'), '-lm', '-o', str(self.work / f'lib/liboab_{stem}.so')], check=True, capture_output=True)
+        bridge.compile_film_plugin(source,self.work/'lib')
 
     @staticmethod
     def modules(*names):
@@ -188,7 +189,7 @@ class LegacyPipeWireIntegration(unittest.TestCase):
         graph = module['args']['filter.graph']
         leveler = next((node for node in graph['nodes'] if node['name'] == 'volume'), None)
         self.assertIsNotNone(leveler, 'leveling + peak protection stage missing from legacy graph')
-        self.assertEqual(leveler['label'], 'oab_leveling_dialogue_gain')
+        self.assertEqual(leveler['label'], 'oab_lsp_film_dialogue_gain')
         self.assertFalse(any(node['name'] in ('leveler','dialogue') for node in graph['nodes']), 'separate level/detection stages must not return')
         self.assertTrue(any(node['name'] == 'music' for node in graph['nodes']), 'leveler replaced music profile')
         self.assertTrue(any(node['label'] == 'bq_peaking' for node in graph['nodes']), 'leveler replaced equalizer')

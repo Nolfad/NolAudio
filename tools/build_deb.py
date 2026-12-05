@@ -59,7 +59,7 @@ def build_deb(stage, source_paths, version, output):
             'Maintainer: Nolfad <30302179+Nolfad@users.noreply.github.com>\n'
             'Section: sound\nPriority: optional\n'
             'Depends: python3 (>= 3.10), python3-pyqt5, gcc, libc6-dev | libc-dev, pipewire (>= 1.0), '
-            'wireplumber (>= 0.4), pipewire-pulse, pipewire-bin, pulseaudio-utils, systemd\n'
+            'wireplumber (>= 0.4), pipewire-pulse, pipewire-bin, pulseaudio-utils, systemd, lsp-plugins-ladspa\n'
             f'Installed-Size: {(size + 1023) // 1024}\n'
             'Description: Bootstrap installer for NolAudio (formerly Open Audio Bridge)\n'
             ' Installs source and a launcher for a separate per-user audio application.\n'

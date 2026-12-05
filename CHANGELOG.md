@@ -1,3 +1,11 @@
+# 1.1.3 — 05/12/2026
+
+- Substitui o nivelador antigo pelos módulos reais **LSP Sidechain Dynamics Processor Stereo e Limiter Stereo**, com transferência, antecipação e sobreamostragem configuradas para a reprodução de filmes. O controle de volume, curva, balanço e mute permanecem sob controle do NolAudio. A resposta ao início da fala ou do efeito não depende mais de uma média lenta da cena anterior.
+- O realce opcional de diálogos utiliza o modelo **DPDFNet 2 HR** e o runtime nativo oficial (Apache-2.0) em 48 kHz e CPUs x86-64 compatíveis. Soma a estimativa ao estéreo original alinhado; a inferência acontece fora do callback de áudio e, em caso de atraso, o áudio seco continua audível. Sistemas incompatíveis mantêm o foco espectral.
+- O DSP informa sua latência efetiva ao PipeWire recente. Cerca de 28–31 ms sem foco e 108–111 ms com modelo neural a 48 kHz. A dinâmica original permanece idêntica quando o nivelador está desligado.
+- O pacote instala a dependência oficial `lsp-plugins-ladspa`. Atualizações na conta não alteram o áudio quando faltar a biblioteca; instale o novo pacote de distribuição uma vez nesses casos.
+- Testes de regressão medem os primeiros 50 ms de diálogos e efeitos, cortes repetidos, trilha e fala simultâneas, picos, preservação de volume e estabilidade da inferência.
+
 # 1.1.2 — 05/12/2026
 
 - Substitui o nivelador da versão 1.1.0/1.1.1 por um único estágio de ganho, dinâmica e proteção antecipada de picos. A antiga redução de ganho instantânea causava descontinuidades audíveis; a recuperação de vários segundos do segundo estágio atenuava diálogos após efeitos.

@@ -29,7 +29,7 @@ ou purgar apenas o pacote Debian/Arch NÃO remove aplicativos, configurações o
 backups das contas dos usuários. Caso já tenha removido o pacote, o aplicativo
 pessoal continua disponível no menu; use sua opção de desinstalação.
 
-Requisitos: Python 3.10+, PyQt5, gcc, cabeçalhos libc6-dev (ou libc-dev), PipeWire 1.0+, WirePlumber 0.4+,
+Requisitos: Python 3.10+, PyQt5, gcc, cabeçalhos libc6-dev (ou libc-dev), PipeWire 1.0+, WirePlumber 0.4+, lsp-plugins-ladspa,
 pipewire-pulse, pipewire-bin, pulseaudio-utils e systemd. Se a distribuição não
 oferecer essas versões, o gerenciador de pacotes deve recusar a instalação;
 este pacote não adiciona repositórios nem substitui componentes do sistema.
@@ -38,7 +38,11 @@ compatíveis, a instalação usa a saída virtual NolAudio.
 
 No Arch Linux, instale o .pkg.tar.zst com pacman -U. As dependências são python,
 python-pyqt5, qt5-wayland, gcc, glibc, pipewire, pipewire-audio, wireplumber,
-pipewire-pulse, libpulse e systemd. As mesmas versões mínimas se aplicam.
+pipewire-pulse, libpulse, lsp-plugins-ladspa e systemd. As mesmas versões mínimas se aplicam.
 O pacote não é publicado no AUR nem configura um repositório pacman.
 
 Licença MIT; veja copyright e LICENSE nas fontes incluídas.
+
+O motor de filmes usa a biblioteca LADSPA oficial do LSP. O modelo DPDFNet
+Apache-2.0 está incluído nas fontes e é compilado localmente em x86-64, sem
+download externo; CPUs incompatíveis ou outras taxas usam o foco espectral.

@@ -19,6 +19,7 @@ PLUGINS.update({s:b.HOME_DIR/f'.ladspa/liboab_native_06_{s}.so' for s in ['clean
 # PipeWire may retain loaded LADSPA handles. Never reuse the old cinematic
 # library path: the integrated dynamics uses a new clean descriptor.
 PLUGINS.update({s:b.HOME_DIR/f'.ladspa/liboab_native_112_{s}.so' for s in ['clean','music']})
+PLUGINS['film']=b.HOME_DIR/'.ladspa/liboab_native_113_film.so'
 MARKER='# Managed by Open Audio Bridge native'
 ACP_PATHS=Path(os.environ.get('XDG_CONFIG_HOME',str(b.HOME_DIR/'.config')))/'alsa-card-profile/mixer/paths'
 ACP_STOCK_PATHS=Path('/usr/share/alsa-card-profile/mixer/paths')
@@ -65,7 +66,7 @@ def graph(curve,levels,mute,sound_config=None):
  g=b.make_graph(Path('.'),curve,sound_config)
  for node in g['nodes']:
   node['name']='oab_native_'+node['name']
-  if node.get('type')=='ladspa':node['plugin']=str(PLUGINS[{'oab_clean_gain':'clean','oab_leveling_gain':'clean','oab_leveling_dialogue_gain':'clean','oab_music_enhance':'music'}[node['label']]])
+  if node.get('type')=='ladspa':node['plugin']=str(PLUGINS[{'oab_clean_gain':'clean','oab_leveling_gain':'clean','oab_leveling_dialogue_gain':'clean','oab_lsp_film_gain':'film','oab_lsp_film_dialogue_gain':'film','oab_music_enhance':'music'}[node['label']]])
   if node['name']=='oab_native_volume':
    node['control'].update({'Volume L':0 if mute else levels[0]**(1/3),'Volume R':0 if mute else levels[1]**(1/3)})
  for link in g['links']:

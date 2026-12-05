@@ -25,14 +25,14 @@ class NativeControlTests(unittest.TestCase):
  def test_native_leveling_uses_one_versioned_protection_stage(self):
   graph=native.graph('boost',[.064,.008],False,{'leveling':True,'dialogue_focus':False})
   self.assertEqual([node['name'] for node in graph['nodes']],['oab_native_volume'])
-  volume=graph['nodes'][0];self.assertEqual(volume['label'],'oab_leveling_gain')
-  self.assertEqual(volume['plugin'],str(native.PLUGINS['clean']))
+  volume=graph['nodes'][0];self.assertEqual(volume['label'],'oab_lsp_film_gain')
+  self.assertEqual(volume['plugin'],str(native.PLUGINS['film']))
   self.assertNotEqual(native.PLUGINS['clean'].name,'liboab_native_06_clean.so')
  def test_native_dialogue_focus_and_leveling_use_one_stage(self):
   graph=native.graph('boost',[.064,.008],False,{'leveling':True})
   self.assertEqual([n['name'] for n in graph['nodes']],['oab_native_volume'])
-  self.assertEqual(graph['nodes'][0]['plugin'],str(native.PLUGINS['clean']))
-  self.assertEqual(graph['nodes'][0]['label'],'oab_leveling_dialogue_gain')
+  self.assertEqual(graph['nodes'][0]['plugin'],str(native.PLUGINS['film']))
+  self.assertEqual(graph['nodes'][0]['label'],'oab_lsp_film_dialogue_gain')
  def test_volume_writes_actual_default_device_not_virtual(self):
   with mock.patch.object(native,'settings',return_value={'target':'default'}), mock.patch.object(native.b,'default_sink',return_value='alsa_output.headset'),mock.patch.object(native.b,'sink_by_name',return_value={'name':'alsa_output.headset','volume':{'L':{'value':40000},'R':{'value':20000}}}),mock.patch.object(native.b,'run') as run:
    native.set_volume(40)

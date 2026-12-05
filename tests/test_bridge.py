@@ -166,3 +166,14 @@ class PactlLocaleTests(unittest.TestCase):
  def test_route_snapshot_keeps_real_sinks_on_comma_decimal_locale(self):
   import audio_routes
   self.assertEqual(audio_routes._devices('sink'),{'8':'alsa_output.laptop'})
+
+
+class LspDependencyTests(unittest.TestCase):
+ def test_lsp_library_missing_has_actionable_error_without_fallback(self):
+  with tempfile.TemporaryDirectory() as folder, mock.patch.dict(bridge.os.environ,{},clear=True),mock.patch.object(bridge,'LSP_LIBRARY_PATHS',(Path(folder)/'missing.so',)):
+   with self.assertRaisesRegex(bridge.BridgeError,'lsp-plugins-ladspa'):bridge.lsp_library()
+ def test_lsp_library_resolves_explicit_system_or_private_fixture_path(self):
+  with tempfile.TemporaryDirectory() as folder:
+   library=Path(folder)/'lsp-plugins-ladspa.so';library.write_bytes(b'fixture')
+   with mock.patch.dict(bridge.os.environ,{},clear=True),mock.patch.object(bridge,'LSP_LIBRARY_PATHS',(library,)):
+    self.assertEqual(bridge.lsp_library(),library.resolve())

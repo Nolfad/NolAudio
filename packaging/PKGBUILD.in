@@ -6,10 +6,10 @@ pkgrel=1
 pkgdesc='Graphical per-user installer for NolAudio (formerly Open Audio Bridge)'
 arch=('any')
 url='https://github.com/Nolfad/NolAudio'
-license=('MIT')
+license=('MIT' 'Apache-2.0' 'BSD-3-Clause')
 depends=('python>=3.10' 'python-pyqt5' 'qt5-wayland' 'gcc' 'glibc'
          'pipewire>=1:1.0' 'pipewire-audio>=1:1.0' 'wireplumber>=0.4'
-         'pipewire-pulse' 'libpulse' 'systemd')
+         'pipewire-pulse' 'libpulse' 'systemd' 'lsp-plugins-ladspa')
 options=('!strip')
 source=("$url/releases/download/v$pkgver/open-audio-bridge-$pkgver.zip")
 sha256sums=('@SHA256@')
@@ -49,4 +49,7 @@ PY
     install -Dm644 packaging/open-audio-bridge-installer.desktop "$pkgdir/usr/share/applications/open-audio-bridge.desktop"
     install -Dm644 packaging/README "$pkgdir/usr/share/doc/$pkgname/README"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 vendor/dpdfnet/LICENSE "$pkgdir/usr/share/licenses/$pkgname/DPDFNet-LICENSE"
+    install -Dm644 vendor/dpdfnet/kissfft/LICENSE "$pkgdir/usr/share/licenses/$pkgname/KISSFFT-LICENSE"
+    install -Dm644 vendor/dpdfnet/HUSHMIC-LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/HushMic-LICENSE"
 }

@@ -39,6 +39,24 @@ def sources():
         ('src', {'.c', '.h'}), ('profiles', {'.json'}), ('tests', {'.py'}),
     ):
         paths.extend(p for p in (ROOT / directory).iterdir() if p.suffix in suffixes)
+    # The neural model and upstream inference source are pinned, enumerated
+    # vendored inputs rather than a network download or build-host binary.
+    vendor = ROOT / 'vendor' / 'dpdfnet'
+    manifest = vendor / 'SOURCES'
+    if not manifest.is_file() or manifest.is_symlink():
+        raise RuntimeError('Missing pinned DPDFNet source manifest')
+    entries = manifest.read_text(encoding='utf-8').splitlines()
+    if len(entries) > 256 or len(entries) != len(set(entries)):
+        raise RuntimeError('Invalid DPDFNet source manifest')
+    paths.append(manifest)
+    for name in entries:
+        relative = Path(name)
+        if not name or relative.is_absolute() or any(part in ('', '.', '..', '.git', '__pycache__', 'dist', 'lib') for part in name.split('/')) or '\\' in name:
+            raise RuntimeError('Unsafe DPDFNet source manifest path: ' + name)
+        candidate = vendor / relative
+        if candidate.suffix in ('.so', '.a', '.o', '.pyc') or any((vendor / Path(*relative.parts[:i])).is_symlink() for i in range(1, len(relative.parts)+1)):
+            raise RuntimeError('Non-source or linked vendored input: ' + name)
+        paths.append(candidate)
     for path in paths:
         if path.is_symlink() or not path.is_file():
             raise RuntimeError(f'Fonte inválida: {path.relative_to(ROOT)}')

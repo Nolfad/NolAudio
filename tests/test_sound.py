@@ -45,7 +45,7 @@ class SoundTests(unittest.TestCase):
   self.assertTrue(state['leveling']);self.assertEqual(state['music_mode'],'off');self.assertEqual(state['preset'],'rock');self.assertFalse(state['eq_enabled'])
   graph=bridge.make_graph(Path('.'),'boost',state)
   self.assertEqual([node['name'] for node in graph['nodes']],['volume'])
-  self.assertEqual(graph['nodes'][0]['label'],'oab_leveling_gain')
+  self.assertEqual(graph['nodes'][0]['label'],'oab_lsp_film_gain')
   self.assertEqual(graph['nodes'][0]['control']['Drive (dB)'],9.)
   self.assertEqual(graph['nodes'][0]['control']['Ceiling (dB)'],-1.2)
  def test_leveler_defaults_for_movie_and_allows_manual_override(self):
@@ -57,7 +57,7 @@ class SoundTests(unittest.TestCase):
   self.assertEqual([n['name'] for n in graph['nodes']],['music','tone','volume'])
   self.assertIn({'output':'tone:Out 1','input':'volume:Input L'},graph['links'])
   self.assertIn({'output':'tone:Out 2','input':'volume:Input R'},graph['links'])
-  self.assertEqual(graph['nodes'][-1]['label'],'oab_leveling_dialogue_gain')
+  self.assertEqual(graph['nodes'][-1]['label'],'oab_lsp_film_dialogue_gain')
   self.assertTrue(sound.normalize({'leveling':True})['dialogue_focus'])
   self.assertNotIn('dialogue',[n['name'] for n in bridge.make_graph(Path('.'),'boost',{'leveling':False,'dialogue_focus':True})['nodes']])
   with self.assertRaises(ValueError):sound.normalize({'dialogue_focus':'true'})

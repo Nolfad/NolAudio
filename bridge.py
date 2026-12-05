@@ -2,7 +2,7 @@
 """Open Audio Bridge desktop lifecycle and PipeWire graph. No root required."""
 from pathlib import Path
 import argparse,base64,fcntl,json,math,os,shutil,signal,subprocess,sys,time,tempfile
-VERSION='1.1.2'
+VERSION='1.1.3'
 MAX_VOLUME=150
 ROOT=Path(__file__).resolve().parent
 HOME_DIR=Path.home()
@@ -103,10 +103,12 @@ def make_graph(lib,curve='boost',sound_config=None):
  if tone_filters:
   append({'type':'builtin','name':'tone','label':'param_eq','config':{'filters':tone_filters}},['tone:In 1','tone:In 2'],['tone:Out 1','tone:Out 2'])
  # One coordinated audio stage: dialogue estimation, dynamic level and
- # final peak protection share the same processing instance.
- label='oab_clean_gain'
- if controls['leveling']:label='oab_leveling_dialogue_gain' if controls['dialogue_focus'] else 'oab_leveling_gain'
- append({'type':'ladspa','name':'volume','plugin':str(lib/'liboab_clean.so'),'label':label,'control':{'Volume L':0.,'Volume R':0.,'Curve':1. if curve=='boost' else 0.,'Drive (dB)':controls['drive_db'],'Ceiling (dB)':-1.2}},['volume:Input L','volume:Input R'],['volume:Output L','volume:Output R'])
+ # final peak protection share the same processing instance. The film
+ # descriptor delegates dynamics to the system LSP Studio Plugins library.
+ label='oab_clean_gain';plugin='liboab_clean.so'
+ if controls['leveling']:
+  label='oab_lsp_film_dialogue_gain' if controls['dialogue_focus'] else 'oab_lsp_film_gain';plugin='liboab_lsp_film.so'
+ append({'type':'ladspa','name':'volume','plugin':str(lib/plugin),'label':label,'control':{'Volume L':0.,'Volume R':0.,'Curve':1. if curve=='boost' else 0.,'Drive (dB)':controls['drive_db'],'Ceiling (dB)':-1.2}},['volume:Input L','volume:Input R'],['volume:Output L','volume:Output R'])
  return {'nodes':nodes,'links':links,'inputs':inputs,'outputs':previous,'capture.volumes':[{'control':'volume:Volume '+c,'min':0.,'max':1.,'scale':'cubic'} for c in ['L','R']]}
 
 def make_config(lib,target,curve,percent):
@@ -180,16 +182,45 @@ def status():
   return {'installed':(APP/'bridge.py').is_file(),'active':bool(s) and connected and default==SINK,'sink_present':bool(s),'connected':connected,'enabled':settings.get('enabled',False),'target':settings.get('target'),'curve':settings.get('curve','boost'),'volume':round(percent_of(s),1) if s else settings.get('volume',25),'mute':s['mute'] if s else settings.get('mute',False),'devices':devices,'default':default,'playing':playback_present(next((x for x in all_sinks if x['name']==settings.get('target')),None)),'version':VERSION}
  except BridgeError as e:return {'installed':APP.exists(),'active':False,'devices':[],'error':str(e),'version':VERSION}
 
+LSP_LIBRARY_PATHS=(Path('/usr/lib/ladspa/lsp-plugins-ladspa.so'),Path('/usr/lib64/ladspa/lsp-plugins-ladspa.so'),Path('/usr/local/lib/ladspa/lsp-plugins-ladspa.so'),*tuple(Path('/usr/lib').glob('*-linux-gnu/ladspa/lsp-plugins-ladspa.so')),HOME_DIR/'.ladspa/lsp-plugins-ladspa.so')
+
+def lsp_library():
+ # Use the distro's maintained LADSPA implementation; never fetch or run
+ # arbitrary binaries as part of a user-scope or scheduled update.
+ fixture=os.environ.get('OAB_LSP_LIBRARY')
+ candidates=(Path(fixture),) if fixture else LSP_LIBRARY_PATHS
+ for path in candidates:
+  if path.is_absolute() and path.is_file():return path.resolve()
+ raise BridgeError('Falta lsp-plugins-ladspa, o novo motor de dinâmica. Instale o pacote NolAudio (.deb ou .pkg.tar.zst) da release https://github.com/Nolfad/NolAudio/releases/latest — ele instala a dependência oficial. Nenhum ajuste de áudio foi alterado.')
+
+def compile_film_plugin(where,lib,library=None):
+ where=Path(where);lib=Path(lib);lib.mkdir(parents=True,exist_ok=True)
+ library=lsp_library() if library is None else Path(library).resolve()
+ options=['-DNOLAUDIO_LSP_LIBRARY='+json.dumps(str(library))];inputs=[str(where/'src/oab_lsp_film.c')]
+ if os.uname().machine=='x86_64':
+  vendor=where/'vendor/dpdfnet';archive=lib/'libdpdfnet-build.a'
+  # The vendored Apache-licensed native model is compiled locally, with
+  # AVX2/FMA checked by the adapter before inference. No install-time fetch.
+  run(['bash',str(vendor/'build.sh'),str(archive.resolve())],timeout=180)
+  options+=['-DOAB_HAVE_DPDFNET','-I'+str(vendor/'include'),'-I'+str(vendor/'kissfft'),'-pthread']
+  inputs += [str(where/'src/oab_dpdfnet.c'),str(archive)]
+ try:
+  run(['gcc','-O2','-fPIC','-shared','-Wall','-Wextra','-Werror','-std=c11',*options,*inputs,'-lm','-ldl','-o',str(lib/'liboab_lsp_film.so')],timeout=90)
+  run([sys.executable,'-c','import ctypes,sys; p=ctypes.CDLL(sys.argv[1]); sys.exit(0 if p.oab_lsp_film_probe()==1 else 1)',str(lib/'liboab_lsp_film.so')],timeout=25)
+ finally:
+  (lib/'libdpdfnet-build.a').unlink(missing_ok=True)
+
 def compile_plugins(where):
- lib=where/'lib';lib.mkdir(exist_ok=True)
+ library=lsp_library();lib=where/'lib';lib.mkdir(exist_ok=True)
  for stem in ['dynamics','volume','clean','music']:
   run(['gcc','-O2','-fPIC','-shared','-Wall','-Wextra','-Werror','-std=c11',str(where/f'src/oab_{stem}.c'),'-lm','-o',str(lib/f'liboab_{stem}.so')],timeout=30)
-
+ compile_film_plugin(where,lib,library)
  run(['gcc','-O2','-Wall','-Wextra','-Werror','-std=c11',str(where/'src/oab_spectrum.c'),'-lm','-o',str(lib/'oab_spectrum')],timeout=30)
 
 def prerequisites():
  missing=[x for x in ['gcc','pipewire','pactl','systemctl'] if not shutil.which(x)]
  if missing:raise BridgeError('Faltam componentes: '+', '.join(missing))
+ lsp_library()
  run([sys.executable,'-c','import PyQt5.QtWidgets'])
  if run(['systemctl','--user','is-active','pipewire'],check=False).returncode:raise BridgeError('O serviço PipeWire precisa estar ativo.')
 

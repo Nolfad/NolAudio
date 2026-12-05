@@ -99,7 +99,7 @@ class DebianPackageTests(unittest.TestCase):
             metadata = subprocess.check_output(['dpkg-deb', '--field', str(archive)], text=True)
             for field in ['Package: open-audio-bridge-installer', 'Version: 0.5.0', 'Architecture: all',
                           'python3 (>= 3.10)', 'python3-pyqt5', 'gcc', 'libc6-dev | libc-dev', 'pipewire (>= 1.0)',
-                          'wireplumber (>= 0.4)', 'pipewire-pulse', 'pipewire-bin', 'pulseaudio-utils', 'systemd']:
+                          'wireplumber (>= 0.4)', 'pipewire-pulse', 'pipewire-bin', 'pulseaudio-utils', 'systemd', 'lsp-plugins-ladspa']:
                 self.assertIn(field, metadata)
             control = root / 'control'
             subprocess.run(['dpkg-deb', '--control', str(archive), str(control)], check=True)

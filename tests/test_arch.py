@@ -23,7 +23,7 @@ class ArchPackageTests(unittest.TestCase):
             self.assertNotIn('SKIP', content)
             for dependency in ('python>=3.10', 'python-pyqt5', 'gcc', 'glibc',
                                'pipewire>=1:1.0', 'pipewire-audio>=1:1.0',
-                               'wireplumber>=0.4', 'pipewire-pulse', 'libpulse', 'systemd'):
+                               'wireplumber>=0.4', 'pipewire-pulse', 'libpulse', 'systemd', 'lsp-plugins-ladspa'):
                 self.assertIn("'" + dependency + "'", content)
             # Exercise the real package() function, without makepkg or privileges.
             sources = root / 'source with spaces'
