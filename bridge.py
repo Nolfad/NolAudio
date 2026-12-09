@@ -2,7 +2,7 @@
 """Open Audio Bridge desktop lifecycle and PipeWire graph. No root required."""
 from pathlib import Path
 import argparse,base64,fcntl,json,math,os,shutil,signal,subprocess,sys,time,tempfile
-VERSION='1.1.3'
+VERSION='1.2.0'
 MAX_VOLUME=150
 ROOT=Path(__file__).resolve().parent
 HOME_DIR=Path.home()
@@ -492,6 +492,9 @@ def choose_backend(command,config=None):
 
 if __name__=='__main__':
  try:
+  if len(sys.argv)>1 and sys.argv[1] in ('line-monitor-status','set-line-monitor'):
+   import line_monitor
+   line_monitor.main(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else None);sys.exit(0)
   if len(sys.argv)>1 and sys.argv[1]=='diagnose':
    print(json.dumps({'routing':backend_mode()},ensure_ascii=False));sys.exit(0)
   if choose_backend(sys.argv[1] if len(sys.argv)>1 else '')=='legacy':

@@ -1,4 +1,4 @@
-# NolAudio 1.1.3
+# NolAudio 1.2.0
 
 *Anteriormente Open Audio Bridge.*
 
@@ -6,17 +6,19 @@
 
 A série 1.1 apresenta o novo nome NolAudio, modo de compatibilidade para PipeWire antigo e nivelador automático opcional para reduzir diferenças excessivas de volume entre diálogos e efeitos. A integração nativa e os presets musicais da série 1.0 são preservados. A atualização mantém o mesmo repositório, pacotes, serviços, caminhos e configurações internos. A versão 1.1.1 corrige a instalação e o controle de volume com o pactl antigo do Pop!_OS 22.04 em português e unifica o atalho do menu. A versão 1.1.3 substitui o motor de nivelamento próprio por módulos oficiais [LSP Dynamics Processor e Limiter](https://lsp-plug.in/?page=manuals&section=dyna_processor_stereo) e usa o [DPDFNet](https://github.com/ceva-ip/DPDFNet) para estimar a fala, nos sistemas compatíveis.
 
+A versão 1.2.0 acrescenta a aba Entradas, com volume independente do Line-in e destino que acompanha o sistema ou permanece em uma saída específica.
+
 Controle de volume integrado ao KDE, com instalação gráfica e restauração do áudio anterior. Validado em Tuxedo OS, com PipeWire 1.6.8 e WirePlumber 0.5.15.
 
 [![Build Linux](https://github.com/Nolfad/NolAudio/actions/workflows/build.yml/badge.svg)](https://github.com/Nolfad/NolAudio/actions/workflows/build.yml)
 
 ## Baixar e instalar
 
-**Tuxedo OS, Pop!_OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/NolAudio/releases/download/v1.1.3/open-audio-bridge-installer_1.1.3_all.deb).**
+**Tuxedo OS, Pop!_OS, Ubuntu ou Debian compatível: [baixar instalador .deb — arquivo único](https://github.com/Nolfad/NolAudio/releases/download/v1.2.0/open-audio-bridge-installer_1.2.0_all.deb).**
 
 Baixe somente o `.deb`: ele já contém o programa. Dê dois cliques no arquivo para abrir o gerenciador de programas e instalar. Depois abra **NolAudio** no menu. Na primeira execução, clique em **Ativar NolAudio**; o aplicativo abrirá automaticamente. Não precisa baixar nem extrair o ZIP. O sistema pode baixar dependências e pedir a senha administrativa durante a instalação do pacote.
 
-**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/NolAudio/releases/download/v1.1.3/open-audio-bridge-installer-1.1.3-1-any.pkg.tar.zst).** Veja as instruções abaixo.
+**Arch Linux: [baixar pacote .pkg.tar.zst](https://github.com/Nolfad/NolAudio/releases/download/v1.2.0/open-audio-bridge-installer-1.2.0-1-any.pkg.tar.zst).** Veja as instruções abaixo.
 
 A [última release](https://github.com/Nolfad/NolAudio/releases/latest) também oferece o ZIP como alternativa. Os downloads são públicos, sem login no GitHub. O arquivo `SHA256SUMS` permite conferir a integridade dos pacotes.
 
@@ -24,7 +26,7 @@ Para testar alterações ainda não lançadas, há pacotes temporários em [Acti
 
 ## Instalar com .deb
 
-1. Baixe **open-audio-bridge-installer_1.1.3_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
+1. Baixe **open-audio-bridge-installer_1.2.0_all.deb** e abra no gerenciador de programas. Ele instala as dependências; essa etapa usa a autorização administrativa normal do sistema.
 2. Abra **NolAudio** no menu e clique em **Ativar NolAudio**.
 3. Depois use **NolAudio** no menu ou o ícone da bandeja.
 
@@ -34,11 +36,11 @@ São necessários **PipeWire 1.0+, WirePlumber 0.4+ e lsp-plugins-ladspa**. O in
 
 ## Instalar no Arch Linux
 
-1. Baixe **open-audio-bridge-installer-1.1.3-1-any.pkg.tar.zst** da release.
+1. Baixe **open-audio-bridge-installer-1.2.0-1-any.pkg.tar.zst** da release.
 2. Na pasta onde baixou o arquivo, execute:
 
    ```sh
-   sudo pacman -U ./open-audio-bridge-installer-1.1.3-1-any.pkg.tar.zst
+   sudo pacman -U ./open-audio-bridge-installer-1.2.0-1-any.pkg.tar.zst
    ```
 
 3. Abra **NolAudio** no menu e clique em **Ativar NolAudio**.
@@ -62,6 +64,12 @@ A construção, os testes e a instalação do pacote são verificados em um ambi
 A instalação fica na sua conta, sem sudo. A pasta extraída pode ser removida depois. Atualizações usam o mesmo instalador e preservam a configuração anterior. Na migração da saída virtual, o nível anterior é convertido para a nova escala. A primeira ativação limita o fone anteriormente escolhido a 50% e as demais saídas a 35%; depois você pode ajustar normalmente até 150%. Atualizações do modo nativo preservam os volumes dos dispositivos.
 
 Dependências: Python 3, PyQt5, gcc e cabeçalhos de desenvolvimento da libc, PipeWire 1.0+, WirePlumber 0.4+, pipewire-pulse, pw-cli, pw-dump, pw-record e pactl (pulseaudio-utils no Debian/Ubuntu ou libpulse no Arch) e systemd de usuário. Se faltar algum componente, o instalador informa antes de alterar o áudio. O pacote inclui o código-fonte; o instalador compila os plugins para o computador de destino. Não é um executável independente de dependências.
+
+## Entradas e mistura de Line-in
+
+Na aba **Entradas**, selecione a placa de entrada e o destino em **Ouvir em**. **Padrão do sistema** acompanha a saída principal: caixa, fone analógico, USB ou HDMI. Uma saída específica recebe somente o Line-in, sem mudar o destino do restante do computador; se for desconectada, o encaminhamento aguarda seu retorno. A opção **Ouvir Line-in na saída selecionada**, o volume de 0 a 100%, o mudo e o **ganho de reprodução de 0 a 18 dB** são independentes do áudio dos aplicativos. O ganho começa em 0 dB e amplifica apenas a reprodução desta entrada; valores altos podem distorcer sinais já fortes. A aba mostra o destino atual e não altera o microfone padrão.
+
+O encaminhamento usa `pw-loopback`, com entrada explícita e sem recorrer ao microfone quando ela é desconectada. Um serviço da conta mantém o áudio com a janela fechada, recupera dispositivos reconectados e aplica os ajustes salvos ao entrar na sessão. A mistura fixa de hardware é desativada para que a caixa não continue tocando ao selecionar um fone USB. O serviço é removido na desinstalação pelo aplicativo. A captura do Line-in é configurada sem reforço adicional; o volume da aba controla apenas sua reprodução. É necessário `amixer`, fornecido pelo pacote `alsa-utils`, além do PipeWire. Referência: [módulo Loopback do PipeWire](https://docs.pipewire.org/page_module_loopback.html).
 
 ## Modo de compatibilidade (distribuições antigas)
 

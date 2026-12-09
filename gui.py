@@ -80,7 +80,7 @@ class HeaderLine(W.QLabel):
 class Window(W.QMainWindow):
  restart_requested=QtCore.pyqtSignal(bool)
  def __init__(self,tray=True):
-  super().__init__();self.setWindowTitle('NolAudio');self.resize(810,680);self.busy=False;self.last={};self.queue=[];self.use_tray=tray;self.restart_pending=False;self.sound_revision=0
+  super().__init__();self.setWindowTitle('NolAudio');self.resize(940,680);self.busy=False;self.last={};self.queue=[];self.use_tray=tray;self.restart_pending=False;self.sound_revision=0
   icon=QtGui.QIcon.fromTheme('audio-volume-high')
   self.setWindowIcon(icon if not icon.isNull() else self.style().standardIcon(W.QStyle.SP_MediaVolume))
   body=W.QWidget();self.setCentralWidget(body);layout=W.QVBoxLayout(body);layout.setContentsMargins(28,24,28,24);layout.setSpacing(16)
@@ -98,9 +98,11 @@ class Window(W.QMainWindow):
   drive_row=W.QFormLayout();self.drive=W.QDoubleSpinBox();self.drive.setRange(0,18);self.drive.setSuffix(' dB');self.drive.setDecimals(1);self.drive.setValue(18);drive_row.addRow('Reforço máximo adaptativo',self.drive);layout.addLayout(drive_row)
   drive_note=W.QLabel('O reforço usa a margem disponível do áudio. Uma única proteção antecipada de picos preserva a dinâmica e evita esmagar graves e agudos. Fontes já fortes recebem menos ganho.');drive_note.setWordWrap(True);layout.addWidget(drive_note)
   self.volume_note=W.QLabel('Este é o mesmo volume da saída no sistema, sem controle ou saída extra.\nPadrão do sistema acompanha a saída escolhida no sistema. Uma saída fixa recebe o efeito sem mudar a saída padrão.\nFechar esta janela mantém o ícone na bandeja e o áudio ativo.');self.volume_note.setWordWrap(True);self.volume_note.setStyleSheet('color:#888;');layout.addWidget(self.volume_note)
-  layout.addStretch();layout=outer;self.build_music();self.build_equalizer();self.build_updates();self.build_settings();buttons=W.QHBoxLayout();self.toggle=W.QPushButton('Ativar');self.refresh_button=W.QPushButton('Atualizar saídas');buttons.addWidget(self.toggle);buttons.addWidget(self.refresh_button);buttons.addStretch();layout.addLayout(buttons)
+  layout.addStretch();layout=outer;self.build_inputs();self.build_music();self.build_equalizer();self.build_updates();self.build_settings();buttons=W.QHBoxLayout();self.toggle=W.QPushButton('Ativar');self.refresh_button=W.QPushButton('Atualizar saídas');buttons.addWidget(self.toggle);buttons.addWidget(self.refresh_button);buttons.addStretch();layout.addLayout(buttons)
   self.action=QtCore.QProcess(self);self.action.finished.connect(self.action_done);self.action.errorOccurred.connect(self.process_error)
   self.reader=QtCore.QProcess(self);self.reader.finished.connect(self.status_done)
+  self.line_reader=QtCore.QProcess(self);self.line_reader.finished.connect(self.line_status_done)
+  self.tabs.currentChanged.connect(self.refresh_line)
   self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(1500)
   self.sound_timer=QtCore.QTimer(self);self.sound_timer.setSingleShot(True);self.sound_timer.timeout.connect(lambda:self.execute('set-sound',json.dumps(self.sound_state)))
   self.drive.valueChanged.connect(self.drive_changed)
@@ -121,6 +123,75 @@ class Window(W.QMainWindow):
  def sync_meter(self,*_):
   if not hasattr(self,'meter'):return
   self.meter.set_context(self.last.get('resolved_target') or self.last.get('target'),self.isVisible() and not self.isMinimized() and self.tabs.currentWidget() is self.eq_page,bool(self.last.get('connected') and self.last.get('playing')))
+ def build_inputs(self):
+  self.inputs_page=W.QWidget();layout=W.QVBoxLayout(self.inputs_page);layout.setSpacing(16)
+  note=W.QLabel('Ouça o dispositivo conectado ao Line-in junto com o áudio do computador. Volume e ganho controlam o Line-in na saída selecionada, sem alterar o volume do microfone.');note.setWordWrap(True);layout.addWidget(note)
+  form=W.QFormLayout();self.line_device=W.QComboBox();form.addRow('Placa de entrada',self.line_device);self.line_output=W.QComboBox();self.line_output.addItem('Padrão do sistema','default');form.addRow('Ouvir em',self.line_output);layout.addLayout(form)
+  self.line_enabled=W.QCheckBox('Ouvir Line-in na saída selecionada');self.line_enabled.setToolTip('Use Padrão do sistema para acompanhar as trocas ou escolha um destino fixo para esta entrada.');layout.addWidget(self.line_enabled)
+  row=W.QHBoxLayout();self.line_slider=W.QSlider(QtCore.Qt.Horizontal);self.line_slider.setRange(0,100);self.line_slider.setAccessibleName('Volume do Line-in');self.line_number=W.QLabel('—%');self.line_number.setMinimumWidth(50);row.addWidget(self.line_slider);row.addWidget(self.line_number);layout.addLayout(row)
+  self.line_mute=W.QCheckBox('Silenciar Line-in');layout.addWidget(self.line_mute)
+  gain_form=W.QFormLayout();self.line_gain=W.QDoubleSpinBox();self.line_gain.setRange(0,18);self.line_gain.setSingleStep(.5);self.line_gain.setDecimals(1);self.line_gain.setSuffix(' dB');self.line_gain.setAccessibleName('Ganho do Line-in');self.line_gain.setToolTip('Amplifica apenas a reprodução desta entrada. Ganho alto pode distorcer um sinal que já esteja forte.');gain_form.addRow('Ganho de reprodução',self.line_gain);layout.addLayout(gain_form)
+  self.line_status=W.QLabel('Selecione esta aba para consultar as entradas da placa.');self.line_status.setWordWrap(True);layout.addWidget(self.line_status)
+  note=W.QLabel('Padrão do sistema acompanha a saída principal, inclusive fones e USB. Uma saída fixa recebe só esta entrada, sem mudar a saída do restante do computador. Fechar a janela mantém o encaminhamento ativo.');note.setWordWrap(True);note.setStyleSheet('color:#888;');layout.addWidget(note);layout.addStretch()
+  self.tabs.addTab(self.inputs_page,'Entradas');self.line_devices=[];self.line_outputs=[];self.line_pending={};self.line_available=False
+  self.line_timer=QtCore.QTimer(self);self.line_timer.setSingleShot(True);self.line_timer.timeout.connect(self.flush_line)
+  self.line_slider.valueChanged.connect(lambda value:self.line_changed('volume',value))
+  self.line_mute.toggled.connect(lambda value:self.line_changed('mute',value))
+  self.line_enabled.toggled.connect(lambda value:self.line_changed('enabled',value))
+  self.line_gain.valueChanged.connect(lambda value:self.line_changed('gain_db',value))
+  self.line_device.activated.connect(self.select_line)
+  self.line_output.activated.connect(lambda i:self.line_changed('target',self.line_output.itemData(i)))
+  for control in [self.line_device,self.line_output,self.line_slider,self.line_mute,self.line_enabled,self.line_gain]:control.setEnabled(False)
+ def line_changed(self,key,value):
+  identity=self.line_device.currentData()
+  if not identity:return
+  if key=='volume':self.line_number.setText(f'{value}%')
+  if self.line_pending and self.line_pending.get('id')!=identity:self.flush_line()
+  self.line_pending.update(id=identity,**{key:value});self.line_timer.start(180)
+ def flush_line(self):
+  if not self.line_pending:return
+  payload=self.line_pending;self.line_pending={};self.line_timer.stop();self.execute('set-line-monitor',json.dumps(payload))
+ def select_line(self,*_):
+  self.flush_line();self.sync_line()
+ def sync_line(self):
+  device=next((d for d in self.line_devices if d['id']==self.line_device.currentData()),None)
+  self.line_available=bool(device)
+  for control in [self.line_device,self.line_output,self.line_slider,self.line_mute,self.line_enabled,self.line_gain]:control.setEnabled(bool(device) and not self.busy)
+  if not device:self.line_number.setText('—%');return
+  if self.line_timer.isActive() or self.line_pending or self.line_slider.isSliderDown():return
+  target=device.get('target','default');self.line_output.blockSignals(True);self.line_output.clear();self.line_output.addItem('Padrão do sistema','default')
+  for output in self.line_outputs:self.line_output.addItem(output['description'],output['name'])
+  index=self.line_output.findData(target)
+  if index<0:self.line_output.addItem(target+' (desconectada)',target);index=self.line_output.count()-1
+  self.line_output.setCurrentIndex(index);self.line_output.blockSignals(False)
+  self.line_gain.blockSignals(True);self.line_gain.setValue(device.get('gain_db',0));self.line_gain.blockSignals(False)
+  for control,value in [(self.line_slider,device['volume']),(self.line_mute,device['mute']),(self.line_enabled,device['enabled'])]:
+   control.blockSignals(True);control.setValue(value) if control is self.line_slider else control.setChecked(value);control.blockSignals(False)
+  self.line_number.setText(f"{device['volume']}%")
+  state='Encaminhamento desligado.' if not device['enabled'] else 'Line-in silenciado.' if device['mute'] or device['volume']==0 else 'Line-in encaminhado para a saída selecionada.' if device.get('destination') else 'Aguardando a entrada e a saída selecionada.'
+  self.line_status.setText(state+('\nDestino: '+device['destination'] if device.get('destination') and device['enabled'] else ''))
+ def refresh_line(self,*_):
+  if not hasattr(self,'line_reader') or self.tabs.currentWidget() is not self.inputs_page or self.busy or self.line_pending or self.line_timer.isActive():return
+  if self.line_reader.state()==QtCore.QProcess.NotRunning:self.line_reader.start(sys.executable,[str(ROOT/'bridge.py'),'line-monitor-status'])
+ def line_status_done(self,code,*_):
+  if self.busy:return
+  if code:
+   error=bytes(self.line_reader.readAllStandardError()).decode(errors='replace').strip()
+   detail=next((line.strip() for line in reversed(error.splitlines()) if line.strip()),'A consulta de áudio falhou.')
+   self.line_available=False
+   for control in [self.line_device,self.line_output,self.line_slider,self.line_mute,self.line_enabled,self.line_gain]:control.setEnabled(False)
+   self.line_status.setText('Não foi possível consultar as entradas: '+detail);self.line_status.setToolTip(error);return
+  try:data=json.loads(bytes(self.line_reader.readAllStandardOutput()))
+  except (ValueError,UnicodeError):return
+  if self.line_pending or self.line_timer.isActive() or self.line_slider.isSliderDown():return
+  identity=self.line_device.currentData();self.line_devices=data.get('devices',[]);self.line_outputs=data.get('outputs',[])
+  self.line_device.blockSignals(True);self.line_device.clear()
+  for device in self.line_devices:self.line_device.addItem(device['description'],device['id'])
+  self.line_device.setCurrentIndex(max(0,self.line_device.findData(identity)));self.line_device.blockSignals(False)
+  self.sync_line()
+  self.line_status.setToolTip('')
+  if data.get('error'):self.line_status.setText('Não foi possível encaminhar o Line-in: '+data['error'])
+  if not self.line_devices:self.line_status.setText('Nenhuma placa com Line-in e mistura de hardware disponível. Os dispositivos USB sem essa função não aparecem aqui.')
  def showEvent(self,event):
   super().showEvent(event);self.sync_meter()
  def hideEvent(self,event):
@@ -173,7 +244,7 @@ class Window(W.QMainWindow):
   self.update_status.setText('\n'.join(lines))
   self.maybe_restart()
  def pending_changes(self):
-  return self.busy or bool(self.queue) or self.volume_timer.isActive() or self.sound_timer.isActive() or self.eq_animation.state()==QtCore.QAbstractAnimation.Running or self.slider.isSliderDown() or any(slider.isSliderDown() for slider in self.eq_sliders)
+  return self.busy or bool(self.queue) or self.line_timer.isActive() or bool(self.line_pending) or self.line_slider.isSliderDown() or self.volume_timer.isActive() or self.sound_timer.isActive() or self.eq_animation.state()==QtCore.QAbstractAnimation.Running or self.slider.isSliderDown() or any(slider.isSliderDown() for slider in self.eq_sliders)
  def maybe_restart(self):
   version=self.last.get('version')
   if self.restart_pending or self.pending_changes() or not self.last.get('installed') or not isinstance(version,str) or not version or version==VERSION:return
@@ -279,6 +350,7 @@ class Window(W.QMainWindow):
  def show_window(self):self.showNormal();self.raise_();self.activateWindow()
  def controls(self,enabled):
   for x in [self.device,self.curve,self.slider,self.mute,self.toggle,self.remove,self.update_auto,self.update_notify,self.update_button,self.startup]:x.setEnabled(enabled)
+  for x in [self.line_device,self.line_output,self.line_enabled,self.line_slider,self.line_mute,self.line_gain]:x.setEnabled(enabled and self.line_available)
   editable=enabled or (self.busy and self.sound_editable())
   for x in [self.drive,self.eq_enabled,self.leveling,self.eq_preset,self.music_mode,self.width]:x.setEnabled(editable)
   self.dialogue_focus.setEnabled(editable and self.leveling.isChecked())
@@ -287,6 +359,12 @@ class Window(W.QMainWindow):
   self.number.setText(f'{value}%');self.volume_timer.start(180)
  def execute(self,command,value=None):
   if self.busy:
+   if command=='set-line-monitor':
+    payload=json.loads(value)
+    for index,(old_command,old_value) in enumerate(self.queue):
+     if old_command=='set-line-monitor' and json.loads(old_value)['id']==payload['id']:
+      self.queue[index]=(command,json.dumps(dict(json.loads(old_value),**payload)));return
+    self.queue.append((command,value));return
    self.queue=[item for item in self.queue if item[0]!=command]+[(command,value)];return
   self.busy=True;self.pending_command=command;self.controls(False)
   if command=='set-sound':self.sound_revision+=1
@@ -305,6 +383,7 @@ class Window(W.QMainWindow):
    command,value=self.queue.pop(0);self.execute(command,value)
   else:self.refresh()
  def refresh(self):
+  self.refresh_line()
   if not self.busy and self.reader.state()==QtCore.QProcess.NotRunning:
    self.status_sound_revision=self.sound_revision;self.reader.start(sys.executable,[str(ROOT/'bridge.py'),'status'])
  def status_done(self,code,_):

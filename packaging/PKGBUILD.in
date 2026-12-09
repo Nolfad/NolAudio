@@ -9,7 +9,7 @@ url='https://github.com/Nolfad/NolAudio'
 license=('MIT' 'Apache-2.0' 'BSD-3-Clause')
 depends=('python>=3.10' 'python-pyqt5' 'qt5-wayland' 'gcc' 'glibc'
          'pipewire>=1:1.0' 'pipewire-audio>=1:1.0' 'wireplumber>=0.4'
-         'pipewire-pulse' 'libpulse' 'systemd' 'lsp-plugins-ladspa')
+         'pipewire-pulse' 'libpulse' 'alsa-utils' 'systemd' 'lsp-plugins-ladspa')
 options=('!strip')
 source=("$url/releases/download/v$pkgver/open-audio-bridge-$pkgver.zip")
 sha256sums=('@SHA256@')

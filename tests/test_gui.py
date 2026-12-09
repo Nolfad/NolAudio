@@ -16,16 +16,62 @@ class GuiTests(unittest.TestCase):
   status.update(changes);state=root/'state.json';state.write_text(json.dumps(status))
   (root/'bridge.py').write_text('''import sys,json\nfrom pathlib import Path\np=Path(__file__).with_name('state.json')\ns=json.loads(p.read_text())\nif sys.argv[1]=='status':print(json.dumps(s))\nelif sys.argv[1]=='set-device':\n s['target']=sys.argv[2];p.write_text(json.dumps(s))\nelif sys.argv[1]=='volume':\n s['volume']=int(sys.argv[2]);p.write_text(json.dumps(s))\nelif sys.argv[1]=='set-sound':\n s['sound']=json.loads(sys.argv[2]);p.write_text(json.dumps(s))\nelif sys.argv[1]=='set-startup':\n s['autostart']=sys.argv[2]=='1';p.write_text(json.dumps(s))\nelif sys.argv[1]=='update-auto':\n s.setdefault('updates',{})['automatic']=sys.argv[2]=='1';p.write_text(json.dumps(s))\nelif sys.argv[1]=='update-notify':\n s.setdefault('updates',{})['notifications']=sys.argv[2]=='1';p.write_text(json.dumps(s))\nelif sys.argv[1]=='update':\n s['manual_update']=True;s.setdefault('updates',{}).update(message='Atualização aplicada.',state='updated',last_checked=1700000000);p.write_text(json.dumps(s))\nelse:raise SystemExit(2)\n''')
   script=root/'bridge.py'
+  script.write_text(script.read_text().replace("if sys.argv[1]=='status':", "if sys.argv[1]=='line-monitor-status':print(json.dumps(s.get('line_monitor',{'devices':[]})))\nelif sys.argv[1]=='set-line-monitor':\n payload=json.loads(sys.argv[2]);device=next(d for d in s['line_monitor']['devices'] if d['id']==payload['id']);device.update({k:v for k,v in payload.items() if k!='id'});p.write_text(json.dumps(s))\nelif sys.argv[1]=='status':"))
+  script.write_text(script.read_text().replace("if sys.argv[1]=='line-monitor-status':","if sys.argv[1]=='line-monitor-status' and s.get('line_error'):\n print(s['line_error'],file=sys.stderr);raise SystemExit(1)\nelif sys.argv[1]=='line-monitor-status':"))
   script.write_text(script.read_text().replace('import sys,json\n','import sys,json,time\n').replace("if sys.argv[1]=='status':print(json.dumps(s))","if sys.argv[1]=='status':time.sleep(s.get('status_delay',0));print(json.dumps(s))").replace("elif sys.argv[1]=='set-sound':\n", "elif sys.argv[1]=='set-sound':\n with p.with_name('sound_calls.jsonl').open('a') as log:log.write(sys.argv[2]+'\\n')\n time.sleep(s.get('sound_delay',0))\n s=json.loads(p.read_text())\n"))
   patch=mock.patch.object(gui,'ROOT',root);patch.start();self.addCleanup(patch.stop)
   window=gui.Window();window.timer.stop()
   def cleanup():
-   window.timer.stop();window.volume_timer.stop();window.sound_timer.stop();window.meter.shutdown();window.tray.hide()
-   for process in (window.action,window.reader):
+   window.timer.stop();window.volume_timer.stop();window.sound_timer.stop();window.line_timer.stop();window.meter.shutdown();window.tray.hide()
+   for process in (window.action,window.reader,window.line_reader):
     if process.state()!=QtCore.QProcess.NotRunning:process.waitForFinished(2000)
    window.deleteLater();app.processEvents()
   self.addCleanup(cleanup);wait(.15)
   return window,state
+ def test_hardware_input_controls_apply_to_selected_card_and_polling_preserves_drag(self):
+  window,state=self.native_window(line_monitor={'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True)]})
+  self.assertTrue(hasattr(window,'inputs_page'),'Hardware inputs page is missing')
+  window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  self.assertEqual(window.line_device.currentData(),'alsa_card.realtek');self.assertEqual(window.line_slider.value(),52)
+  self.assertTrue(window.line_enabled.isChecked());self.assertFalse(window.line_mute.isChecked())
+  window.line_slider.setValue(0);wait(.55)
+  self.assertEqual(json.loads(state.read_text())['line_monitor']['devices'][0]['volume'],0)
+  window.line_mute.setChecked(True);wait(.25)
+  self.assertTrue(json.loads(state.read_text())['line_monitor']['devices'][0]['mute'])
+  window.line_enabled.setChecked(False);wait(.25)
+  self.assertFalse(json.loads(state.read_text())['line_monitor']['devices'][0]['enabled'])
+  window.line_slider.setSliderDown(True);window.line_slider.setValue(31);window.line_timer.stop()
+  window.refresh_line();wait(.2);self.assertEqual(window.line_slider.value(),31)
+  window.line_slider.setSliderDown(False)
+ def test_input_page_shows_followed_output_without_changing_saved_volume(self):
+  window,state=self.native_window(line_monitor={'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True,destination='Caixa')]})
+  window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  self.assertIn('Caixa',window.line_status.text())
+  data=json.loads(state.read_text());data['line_monitor']['devices'][0]['destination']='Fone USB';state.write_text(json.dumps(data));window.refresh_line();wait(.2)
+  self.assertIn('Fone USB',window.line_status.text());self.assertEqual(window.line_slider.value(),52)
+ def test_input_destination_can_be_fixed_and_keeps_disconnected_selection(self):
+  window,state=self.native_window(line_monitor={'outputs':[dict(name='alsa_output.usb',description='Fone USB')],'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True,target='default')]})
+  self.assertTrue(hasattr(window,'line_output'),'Line-in output selector is missing')
+  window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  index=window.line_output.findData('alsa_output.usb');self.assertGreaterEqual(index,0)
+  window.line_output.setCurrentIndex(index);window.line_output.activated.emit(index);wait(.5)
+  self.assertEqual(json.loads(state.read_text())['line_monitor']['devices'][0]['target'],'alsa_output.usb')
+  data=json.loads(state.read_text());data['line_monitor']['outputs']=[];state.write_text(json.dumps(data));window.refresh_line();wait(.2)
+  self.assertEqual(window.line_output.currentData(),'alsa_output.usb');self.assertIn('desconectada',window.line_output.currentText())
+ def test_input_gain_is_independent_of_volume_and_is_written_to_backend(self):
+  window,state=self.native_window(line_monitor={'outputs':[],'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True,target='default',gain_db=0)]})
+  self.assertTrue(hasattr(window,'line_gain'),'Input playback gain control is missing')
+  window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  self.assertEqual(window.line_gain.value(),0);window.line_gain.setValue(6);wait(.5)
+  device=json.loads(state.read_text())['line_monitor']['devices'][0]
+  self.assertEqual(device['gain_db'],6);self.assertEqual(device['volume'],52)
+ def test_input_error_disables_stale_controls_without_dumping_traceback_in_page(self):
+  window,state=self.native_window(line_monitor={'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True)]})
+  window.tabs.setCurrentWidget(window.inputs_page);wait(.25);self.assertTrue(window.line_slider.isEnabled())
+  data=json.loads(state.read_text());data['line_error']='Traceback (most recent call last):\n  internal frame\nTypeError: simulated backend failure';state.write_text(json.dumps(data));window.refresh_line();wait(.2)
+  self.assertFalse(window.line_slider.isEnabled());self.assertNotIn('Traceback',window.line_status.text());self.assertIn('simulated backend failure',window.line_status.text())
+  self.assertIn('Traceback',window.line_status.toolTip())
+  del data['line_error'];state.write_text(json.dumps(data));window.refresh_line();wait(.2);self.assertTrue(window.line_slider.isEnabled())
  def test_sound_controls_remain_editable_and_only_latest_snapshot_is_queued(self):
   window,state=self.native_window(sound_delay=.65,sound={'eq_enabled':True})
   window.drive.setValue(15);wait(.43)

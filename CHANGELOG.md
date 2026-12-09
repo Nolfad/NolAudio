@@ -1,3 +1,11 @@
+# 1.2.0 — 08/12/2026
+
+- Nova aba Entradas para ouvir o Line-in junto com o áudio do computador, com volume, mudo e ganho de reprodução de 0 a 18 dB independentes.
+- O destino da entrada pode acompanhar a saída padrão do sistema ou permanecer em uma saída específica, inclusive USB, analógica e HDMI, sem mudar o destino dos outros aplicativos.
+- Encaminhamento mantido por um serviço da conta, inclusive com a janela fechada; reconexões recriam a rota sem recorrer ao microfone. Uma saída fixa desconectada aguarda seu retorno.
+- A mistura fixa da placa é desativada durante a captura para evitar áudio simultâneo na caixa ao usar um fone USB. A interface mostra o destino efetivamente conectado.
+- Pacotes incluem o suporte de encaminhamento e a dependência ALSA de controle. A desinstalação remove também o serviço e os ajustes da entrada.
+
 # 1.1.3 — 05/12/2026
 
 - Substitui o nivelador antigo pelos módulos reais **LSP Sidechain Dynamics Processor Stereo e Limiter Stereo**, com transferência, antecipação e sobreamostragem configuradas para a reprodução de filmes. O controle de volume, curva, balanço e mute permanecem sob controle do NolAudio. A resposta ao início da fala ou do efeito não depende mais de uma média lenta da cena anterior.

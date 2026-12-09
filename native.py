@@ -479,6 +479,8 @@ def configure(key,value):
 
 def uninstall():
  if not BASE.exists():return
+ import line_monitor
+ line_monitor.remove_service(unit=b.SERVICE.with_name('nolaudio-line-monitor.service'),state=b.STATE)
  updater.remove_schedule();disable();base=b.read(BASE);b.restore(base['files'])
  b.run(['systemctl','--user','daemon-reload']);restart_policy(base.get('volumes',{}))
  if base.get('default') and b.sink_by_name(base['default']):b.run(['pactl','set-default-sink',base['default']])

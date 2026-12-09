@@ -698,6 +698,8 @@ def install(source, preserve_enabled=False, scheduled=False):
 def uninstall():
     if not b.BASELINE.exists():
         return
+    import line_monitor
+    line_monitor.remove_service(unit=b.SERVICE.with_name('nolaudio-line-monitor.service'),state=b.STATE)
     disable()
     if b.read(OWNED, {}).get('devices'):
         raise b.BridgeError('Áudio desativado. Reconecte as saídas usadas para restaurar o volume antes de concluir a desinstalação.')
