@@ -1,5 +1,6 @@
 # 1.2.3 — 10/12/2026
 
+- Inclui as correções das versões locais 1.2.1 e 1.2.2: sincronização do nível físico dos fones USB com o volume do sistema, recuperação de níveis internos divergentes no receptor e política de compatibilidade de mixer por dispositivo.
 - Reduz o trabalho de monitoramento: consultas ao PipeWire/PulseAudio passam a responder a eventos, com verificações completas periódicas e retorno automático à sondagem anterior quando a assinatura falha.
 - Evita reconstruir estados e rotas que não mudaram, preservando a recuperação de dispositivos, a sincronização física dos fones e o encaminhamento Line-in. A configuração de mixer estática é reutilizada somente nas leituras; toda escrita continua validando o dispositivo e o caminho ativos.
 - Controles de volume e ganho permanecem interativos enquanto os comandos são processados; a interface agrupa ajustes, preserva o último valor escolhido e evita substituir ajustes com respostas antigas. Quando oculta, a janela reduz consultas e atualiza-se ao abrir.
