@@ -117,6 +117,24 @@ class CleanGainTests(unittest.TestCase):
         self.assertGreater(l[-1], 0)
         self.assertEqual(max(map(abs,r)), 0)
 
+    def test_equal_stereo_and_return_to_same_volume_after_large_slider_changes(self):
+        # Identical content and exactly the reported 30→80→30→150→30
+        # sequence. Measure settled input/output, not the physical receiver.
+        rate=24000
+        block=[.52*math.sin(2*math.pi*80*i/rate)+.17*math.sin(2*math.pi*1000*i/rate)
+               +.07*math.sin(2*math.pi*6000*i/rate) for i in range(rate)]
+        x=block*5
+        changes={i*rate:{0:v,1:v} for i,v in enumerate((.3,.8,.3,1.5,.3)) if i}
+        l,r=self.render(x,rate=rate,volumes=(.3,.3),drive=0,ceiling=-1.2,blocks=[rate],changes=changes)
+        self.assertEqual(l,r)
+        def level(interval):
+            a=l[interval*rate+rate//2:(interval+1)*rate]
+            return 10*math.log10(sum(v*v for v in a)/len(a))
+        measured=[level(i) for i in range(5)]
+        for i in (2,4):self.assertLess(abs(measured[i]-measured[0]),.01,measured)
+        self.assertGreater(measured[1],measured[0])
+        self.assertGreater(measured[3],measured[1])
+
     def test_multitone_does_not_wash_out_bass_or_treble_at_high_volume(self):
         rate=48000
         bands=(80,1000,8000)

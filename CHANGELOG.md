@@ -1,3 +1,10 @@
+# 1.2.3 — 10/12/2026
+
+- Reduz o trabalho de monitoramento: consultas ao PipeWire/PulseAudio passam a responder a eventos, com verificações completas periódicas e retorno automático à sondagem anterior quando a assinatura falha.
+- Evita reconstruir estados e rotas que não mudaram, preservando a recuperação de dispositivos, a sincronização física dos fones e o encaminhamento Line-in. A configuração de mixer estática é reutilizada somente nas leituras; toda escrita continua validando o dispositivo e o caminho ativos.
+- Controles de volume e ganho permanecem interativos enquanto os comandos são processados; a interface agrupa ajustes, preserva o último valor escolhido e evita substituir ajustes com respostas antigas. Quando oculta, a janela reduz consultas e atualiza-se ao abrir.
+- Evita reconstruções de listas e repinturas idênticas do medidor sem alterar sua precisão. Os algoritmos de ganho, equalização, dinâmica, diálogos e proteção contra clipping não foram modificados.
+
 # 1.2.2 — 10/12/2026
 
 - Permite preservar a política de volume físico por dispositivo: nível original de unidade ou reserva de compatibilidade para controles que precisam de um passo livre. A seleção é persistente e não migra os perfis das outras placas.

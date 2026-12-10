@@ -8,6 +8,21 @@ from pathlib import Path
 from PyQt5 import QtCore,QtDBus,QtGui,QtNetwork,QtWidgets as W
 from bridge import MAX_VOLUME,VERSION
 ROOT=Path(__file__).resolve().parent
+VISIBLE_POLL_MS=1500
+HIDDEN_POLL_MS=9000
+
+def sync_combo(combo,rows,selected):
+ # Changes to the device inventory are infrequent. Preserve the existing
+ # model, selection and popup when the inventory has not changed.
+ previous=combo.blockSignals(True)
+ try:
+  if combo.count()!=len(rows) or any(combo.itemText(i)!=label or combo.itemData(i)!=value for i,(label,value) in enumerate(rows)):
+   combo.clear()
+   for label,value in rows:combo.addItem(label,value)
+  index=combo.findData(selected)
+  index=index if index>=0 else 0 if rows else -1
+  if combo.currentIndex()!=index:combo.setCurrentIndex(index)
+ finally:combo.blockSignals(previous)
 
 class UpdateNotifications(QtCore.QObject):
  # Qt 5's generic Unix tray backend emits messageClicked for *every* desktop
@@ -67,7 +82,9 @@ class HeaderLine(W.QLabel):
   self.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Fixed)
   self.setFixedHeight(self.fontMetrics().height());self.setText(text)
  def setText(self,text):
-  self.full_text=' '.join(str(text).splitlines());self.setToolTip(self.full_text);self.setAccessibleName(self.full_text);self.render_text()
+  value=' '.join(str(text).splitlines())
+  if value==getattr(self,'full_text',None):return
+  self.full_text=value;self.setToolTip(value);self.setAccessibleName(value);self.render_text()
  def render_text(self):
   super().setText(self.fontMetrics().elidedText(self.full_text,QtCore.Qt.ElideRight,max(0,self.contentsRect().width())))
  def resizeEvent(self,event):
@@ -80,7 +97,7 @@ class HeaderLine(W.QLabel):
 class Window(W.QMainWindow):
  restart_requested=QtCore.pyqtSignal(bool)
  def __init__(self,tray=True):
-  super().__init__();self.setWindowTitle('NolAudio');self.resize(940,680);self.busy=False;self.last={};self.queue=[];self.use_tray=tray;self.restart_pending=False;self.sound_revision=0
+  super().__init__();self.setWindowTitle('NolAudio');self.resize(940,680);self.busy=False;self.last={};self.queue=[];self.use_tray=tray;self.restart_pending=False;self.sound_revision=0;self.volume_revision=0;self.line_revision=0
   icon=QtGui.QIcon.fromTheme('audio-volume-high')
   self.setWindowIcon(icon if not icon.isNull() else self.style().standardIcon(W.QStyle.SP_MediaVolume))
   body=W.QWidget();self.setCentralWidget(body);layout=W.QVBoxLayout(body);layout.setContentsMargins(28,24,28,24);layout.setSpacing(16)
@@ -103,7 +120,7 @@ class Window(W.QMainWindow):
   self.reader=QtCore.QProcess(self);self.reader.finished.connect(self.status_done)
   self.line_reader=QtCore.QProcess(self);self.line_reader.finished.connect(self.line_status_done)
   self.tabs.currentChanged.connect(self.refresh_line)
-  self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(1500)
+  self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(HIDDEN_POLL_MS)
   self.sound_timer=QtCore.QTimer(self);self.sound_timer.setSingleShot(True);self.sound_timer.timeout.connect(lambda:self.execute('set-sound',json.dumps(self.sound_state)))
   self.drive.valueChanged.connect(self.drive_changed)
   self.volume_timer=QtCore.QTimer(self);self.volume_timer.setSingleShot(True);self.volume_timer.timeout.connect(lambda:self.execute('volume',str(self.slider.value())))
@@ -145,6 +162,7 @@ class Window(W.QMainWindow):
  def line_changed(self,key,value):
   identity=self.line_device.currentData()
   if not identity:return
+  self.line_revision+=1
   if key=='volume':self.line_number.setText(f'{value}%')
   if self.line_pending and self.line_pending.get('id')!=identity:self.flush_line()
   self.line_pending.update(id=identity,**{key:value});self.line_timer.start(180)
@@ -156,14 +174,13 @@ class Window(W.QMainWindow):
  def sync_line(self):
   device=next((d for d in self.line_devices if d['id']==self.line_device.currentData()),None)
   self.line_available=bool(device)
-  for control in [self.line_device,self.line_output,self.line_slider,self.line_mute,self.line_enabled,self.line_gain]:control.setEnabled(bool(device) and not self.busy)
+  for control in [self.line_device,self.line_output,self.line_mute,self.line_enabled]:control.setEnabled(bool(device) and not self.busy)
+  for control in (self.line_slider,self.line_gain):control.setEnabled(bool(device) and self.line_editable())
   if not device:self.line_number.setText('—%');return
   if self.line_timer.isActive() or self.line_pending or self.line_slider.isSliderDown():return
-  target=device.get('target','default');self.line_output.blockSignals(True);self.line_output.clear();self.line_output.addItem('Padrão do sistema','default')
-  for output in self.line_outputs:self.line_output.addItem(output['description'],output['name'])
-  index=self.line_output.findData(target)
-  if index<0:self.line_output.addItem(target+' (desconectada)',target);index=self.line_output.count()-1
-  self.line_output.setCurrentIndex(index);self.line_output.blockSignals(False)
+  target=device.get('target','default');rows=[('Padrão do sistema','default')]+[(output['description'],output['name']) for output in self.line_outputs]
+  if not any(value==target for _,value in rows):rows.append((target+' (desconectada)',target))
+  sync_combo(self.line_output,rows,target)
   self.line_gain.blockSignals(True);self.line_gain.setValue(device.get('gain_db',0));self.line_gain.blockSignals(False)
   for control,value in [(self.line_slider,device['volume']),(self.line_mute,device['mute']),(self.line_enabled,device['enabled'])]:
    control.blockSignals(True);control.setValue(value) if control is self.line_slider else control.setChecked(value);control.blockSignals(False)
@@ -171,10 +188,11 @@ class Window(W.QMainWindow):
   state='Encaminhamento desligado.' if not device['enabled'] else 'Line-in silenciado.' if device['mute'] or device['volume']==0 else 'Line-in encaminhado para a saída selecionada.' if device.get('destination') else 'Aguardando a entrada e a saída selecionada.'
   self.line_status.setText(state+('\nDestino: '+device['destination'] if device.get('destination') and device['enabled'] else ''))
  def refresh_line(self,*_):
-  if not hasattr(self,'line_reader') or self.tabs.currentWidget() is not self.inputs_page or self.busy or self.line_pending or self.line_timer.isActive():return
-  if self.line_reader.state()==QtCore.QProcess.NotRunning:self.line_reader.start(sys.executable,[str(ROOT/'bridge.py'),'line-monitor-status'])
+  if not hasattr(self,'line_reader') or not self.isVisible() or self.isMinimized() or self.tabs.currentWidget() is not self.inputs_page or self.busy or self.line_pending or self.line_timer.isActive():return
+  if self.line_reader.state()==QtCore.QProcess.NotRunning:
+   self.status_line_revision=self.line_revision;self.line_reader.start(sys.executable,[str(ROOT/'bridge.py'),'line-monitor-status'])
  def line_status_done(self,code,*_):
-  if self.busy:return
+  if self.busy or self.status_line_revision!=self.line_revision or not self.isVisible() or self.isMinimized() or self.tabs.currentWidget() is not self.inputs_page:return
   if code:
    error=bytes(self.line_reader.readAllStandardError()).decode(errors='replace').strip()
    detail=next((line.strip() for line in reversed(error.splitlines()) if line.strip()),'A consulta de áudio falhou.')
@@ -185,21 +203,25 @@ class Window(W.QMainWindow):
   except (ValueError,UnicodeError):return
   if self.line_pending or self.line_timer.isActive() or self.line_slider.isSliderDown():return
   identity=self.line_device.currentData();self.line_devices=data.get('devices',[]);self.line_outputs=data.get('outputs',[])
-  self.line_device.blockSignals(True);self.line_device.clear()
-  for device in self.line_devices:self.line_device.addItem(device['description'],device['id'])
-  self.line_device.setCurrentIndex(max(0,self.line_device.findData(identity)));self.line_device.blockSignals(False)
+  sync_combo(self.line_device,[(device['description'],device['id']) for device in self.line_devices],identity)
   self.sync_line()
   self.line_status.setToolTip('')
   if data.get('error'):self.line_status.setText('Não foi possível encaminhar o Line-in: '+data['error'])
   if not self.line_devices:self.line_status.setText('Nenhuma placa com Line-in e mistura de hardware disponível. Os dispositivos USB sem essa função não aparecem aqui.')
+ def sync_polling(self):
+  if not hasattr(self,'timer'):return
+  interval=VISIBLE_POLL_MS if self.isVisible() and not self.isMinimized() else HIDDEN_POLL_MS
+  if interval!=self.timer.interval():
+   self.timer.setInterval(interval)
+   if interval==VISIBLE_POLL_MS:self.refresh()
  def showEvent(self,event):
-  super().showEvent(event);self.sync_meter()
+  super().showEvent(event);self.sync_polling();self.sync_meter()
  def hideEvent(self,event):
-  super().hideEvent(event)
+  super().hideEvent(event);self.sync_polling()
   if hasattr(self,'meter'):self.meter.set_context(None,False,False)
  def changeEvent(self,event):
   super().changeEvent(event)
-  if event.type()==QtCore.QEvent.WindowStateChange:self.sync_meter()
+  if event.type()==QtCore.QEvent.WindowStateChange:self.sync_polling();self.sync_meter()
  def build_settings(self):
   self.settings_page=W.QWidget();layout=W.QVBoxLayout(self.settings_page);layout.setSpacing(16)
   self.startup=W.QCheckBox('Iniciar com o sistema');self.startup.setChecked(True);layout.addWidget(self.startup)
@@ -317,6 +339,7 @@ class Window(W.QMainWindow):
  def interrupt_preset(self,index):
   if self.eq_animation.state()==QtCore.QAbstractAnimation.Running:self.band_changed(index,self.eq_sliders[index].value())
  def sound_editable(self):return not self.busy or getattr(self,'pending_command',None)=='set-sound'
+ def line_editable(self):return not self.busy or getattr(self,'pending_command',None)=='set-line-monitor'
  def sound_edited(self):
   self.sound_revision+=1;self.sound_timer.stop()
   if self.busy:
@@ -349,14 +372,19 @@ class Window(W.QMainWindow):
   W.QApplication.instance().quit()
  def show_window(self):self.showNormal();self.raise_();self.activateWindow()
  def controls(self,enabled):
-  for x in [self.device,self.curve,self.slider,self.mute,self.toggle,self.remove,self.update_auto,self.update_notify,self.update_button,self.startup]:x.setEnabled(enabled)
-  for x in [self.line_device,self.line_output,self.line_enabled,self.line_slider,self.line_mute,self.line_gain]:x.setEnabled(enabled and self.line_available)
+  for x in [self.device,self.curve,self.mute,self.toggle,self.remove,self.update_auto,self.update_notify,self.update_button,self.startup]:x.setEnabled(enabled)
+  self.slider.setEnabled(enabled or (self.busy and self.pending_command=='volume'))
+  for x in [self.line_device,self.line_output,self.line_enabled,self.line_mute]:x.setEnabled(enabled and self.line_available)
+  for x in (self.line_slider,self.line_gain):x.setEnabled(self.line_available and (enabled or (self.busy and self.line_editable())))
   editable=enabled or (self.busy and self.sound_editable())
   for x in [self.drive,self.eq_enabled,self.leveling,self.eq_preset,self.music_mode,self.width]:x.setEnabled(editable)
   self.dialogue_focus.setEnabled(editable and self.leveling.isChecked())
   for slider in self.eq_sliders:slider.setEnabled(editable and self.eq_enabled.isChecked())
  def volume_changed(self,value):
-  self.number.setText(f'{value}%');self.volume_timer.start(180)
+  self.volume_revision+=1;self.number.setText(f'{value}%')
+  # A fresh edit supersedes an older queued absolute volume. The timer
+  # submits the final value; do not run an obsolete value in the meantime.
+  self.queue=[item for item in self.queue if item[0]!='volume'];self.volume_timer.start(180)
  def execute(self,command,value=None):
   if self.busy:
    if command=='set-line-monitor':
@@ -368,6 +396,8 @@ class Window(W.QMainWindow):
    self.queue=[item for item in self.queue if item[0]!=command]+[(command,value)];return
   self.busy=True;self.pending_command=command;self.controls(False)
   if command=='set-sound':self.sound_revision+=1
+  if command=='volume':self.volume_revision+=1
+  if command=='set-line-monitor':self.line_revision+=1
   if command=='update':self.update_status.setText('Buscando e aplicando atualização…')
   elif command not in ('update-auto','update-notify'):self.status_label.setText('Aplicando…')
   self.action.start(sys.executable,[str(ROOT/'bridge.py'),command]+([str(value)] if value is not None else []))
@@ -377,6 +407,8 @@ class Window(W.QMainWindow):
  def action_done(self,code,_):
   error=bytes(self.action.readAllStandardError()).decode(errors='replace');self.busy=False;self.controls(True)
   if self.pending_command=='set-sound':self.sound_revision+=1
+  if self.pending_command=='volume':self.volume_revision+=1
+  if self.pending_command=='set-line-monitor':self.line_revision+=1
   if code:W.QMessageBox.warning(self,'Não foi possível aplicar',error.strip() or 'Confira se o dispositivo de áudio está conectado.')
   elif self.pending_command=='uninstall':W.QMessageBox.information(self,'Desinstalado','A configuração anterior foi restaurada.');W.QApplication.instance().quit();return
   if self.queue:
@@ -385,7 +417,7 @@ class Window(W.QMainWindow):
  def refresh(self):
   self.refresh_line()
   if not self.busy and self.reader.state()==QtCore.QProcess.NotRunning:
-   self.status_sound_revision=self.sound_revision;self.reader.start(sys.executable,[str(ROOT/'bridge.py'),'status'])
+   self.status_sound_revision=self.sound_revision;self.status_volume_revision=self.volume_revision;self.reader.start(sys.executable,[str(ROOT/'bridge.py'),'status'])
  def status_done(self,code,_):
   if code or self.busy:return
   try:data=json.loads(bytes(self.reader.readAllStandardOutput()))
@@ -402,13 +434,11 @@ class Window(W.QMainWindow):
   effect='● Ativo' if data.get('active') else 'Aguardando saída' if data.get('enabled') and not data.get('connected') else 'Efeito indisponível' if data.get('enabled') else 'Desativado — áudio original'
   self.status_label.setText(effect+(' — compatibilidade' if legacy else '')+(' · saída física silenciada' if legacy and data.get('hardware_mute') else ''))
   self.toggle.setText('Desativar' if data.get('enabled') else 'Ativar')
-  self.device.blockSignals(True);self.device.clear();self.device.addItem('Padrão do sistema','default')
-  for item in data.get('devices',[]):self.device.addItem(item['description'],item['name'])
-  index=self.device.findData(target)
-  if index<0:self.device.addItem(target+' (desconectada)',target);index=self.device.count()-1
-  self.device.setCurrentIndex(index);self.device.blockSignals(False)
+  rows=[('Padrão do sistema','default')]+[(item['description'],item['name']) for item in data.get('devices',[])]
+  if not any(value==target for _,value in rows):rows.append((target+' (desconectada)',target))
+  sync_combo(self.device,rows,target)
   self.curve.blockSignals(True);self.curve.setCurrentIndex(max(0,self.curve.findData(data.get('curve','boost'))));self.curve.blockSignals(False)
-  if not self.slider.isSliderDown() and not self.volume_timer.isActive():
+  if self.status_volume_revision==self.volume_revision and not self.slider.isSliderDown() and not self.volume_timer.isActive() and not any(command=='volume' for command,_ in self.queue):
    self.slider.blockSignals(True);self.slider.setValue(round(data.get('volume',0)));self.number.setText(f"{round(data.get('volume',0))}%");self.slider.blockSignals(False)
   self.mute.blockSignals(True);self.mute.setChecked(data.get('mute',False));self.mute.blockSignals(False)
   if self.status_sound_revision==self.sound_revision and not self.sound_timer.isActive() and not any(command=='set-sound' for command,_ in self.queue) and self.eq_animation.state()!=QtCore.QAbstractAnimation.Running and not any(slider.isSliderDown() for slider in self.eq_sliders):self.sync_sound(data.get('sound'))

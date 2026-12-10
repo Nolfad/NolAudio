@@ -19,6 +19,8 @@ class GuiTests(unittest.TestCase):
   script.write_text(script.read_text().replace("if sys.argv[1]=='status':", "if sys.argv[1]=='line-monitor-status':print(json.dumps(s.get('line_monitor',{'devices':[]})))\nelif sys.argv[1]=='set-line-monitor':\n payload=json.loads(sys.argv[2]);device=next(d for d in s['line_monitor']['devices'] if d['id']==payload['id']);device.update({k:v for k,v in payload.items() if k!='id'});p.write_text(json.dumps(s))\nelif sys.argv[1]=='status':"))
   script.write_text(script.read_text().replace("if sys.argv[1]=='line-monitor-status':","if sys.argv[1]=='line-monitor-status' and s.get('line_error'):\n print(s['line_error'],file=sys.stderr);raise SystemExit(1)\nelif sys.argv[1]=='line-monitor-status':"))
   script.write_text(script.read_text().replace('import sys,json\n','import sys,json,time\n').replace("if sys.argv[1]=='status':print(json.dumps(s))","if sys.argv[1]=='status':time.sleep(s.get('status_delay',0));print(json.dumps(s))").replace("elif sys.argv[1]=='set-sound':\n", "elif sys.argv[1]=='set-sound':\n with p.with_name('sound_calls.jsonl').open('a') as log:log.write(sys.argv[2]+'\\n')\n time.sleep(s.get('sound_delay',0))\n s=json.loads(p.read_text())\n"))
+  script.write_text(script.read_text().replace("elif sys.argv[1]=='volume':\n", "elif sys.argv[1]=='volume':\n with p.with_name('volume_calls.jsonl').open('a') as log:log.write(sys.argv[2]+'\\n')\n time.sleep(s.get('volume_delay',0))\n s=json.loads(p.read_text())\n").replace("elif sys.argv[1]=='set-line-monitor':\n", "elif sys.argv[1]=='set-line-monitor':\n with p.with_name('line_calls.jsonl').open('a') as log:log.write(sys.argv[2]+'\\n')\n time.sleep(s.get('line_delay',0))\n s=json.loads(p.read_text())\n"))
+  script.write_text(script.read_text().replace("elif sys.argv[1]=='line-monitor-status':print(json.dumps(", "elif sys.argv[1]=='line-monitor-status':time.sleep(s.get('line_status_delay',0));print(json.dumps("))
   patch=mock.patch.object(gui,'ROOT',root);patch.start();self.addCleanup(patch.stop)
   window=gui.Window();window.timer.stop()
   def cleanup():
@@ -31,7 +33,7 @@ class GuiTests(unittest.TestCase):
  def test_hardware_input_controls_apply_to_selected_card_and_polling_preserves_drag(self):
   window,state=self.native_window(line_monitor={'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True)]})
   self.assertTrue(hasattr(window,'inputs_page'),'Hardware inputs page is missing')
-  window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  window.show();window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
   self.assertEqual(window.line_device.currentData(),'alsa_card.realtek');self.assertEqual(window.line_slider.value(),52)
   self.assertTrue(window.line_enabled.isChecked());self.assertFalse(window.line_mute.isChecked())
   window.line_slider.setValue(0);wait(.55)
@@ -45,14 +47,14 @@ class GuiTests(unittest.TestCase):
   window.line_slider.setSliderDown(False)
  def test_input_page_shows_followed_output_without_changing_saved_volume(self):
   window,state=self.native_window(line_monitor={'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True,destination='Caixa')]})
-  window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  window.show();window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
   self.assertIn('Caixa',window.line_status.text())
   data=json.loads(state.read_text());data['line_monitor']['devices'][0]['destination']='Fone USB';state.write_text(json.dumps(data));window.refresh_line();wait(.2)
   self.assertIn('Fone USB',window.line_status.text());self.assertEqual(window.line_slider.value(),52)
  def test_input_destination_can_be_fixed_and_keeps_disconnected_selection(self):
   window,state=self.native_window(line_monitor={'outputs':[dict(name='alsa_output.usb',description='Fone USB')],'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True,target='default')]})
   self.assertTrue(hasattr(window,'line_output'),'Line-in output selector is missing')
-  window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  window.show();window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
   index=window.line_output.findData('alsa_output.usb');self.assertGreaterEqual(index,0)
   window.line_output.setCurrentIndex(index);window.line_output.activated.emit(index);wait(.5)
   self.assertEqual(json.loads(state.read_text())['line_monitor']['devices'][0]['target'],'alsa_output.usb')
@@ -61,17 +63,74 @@ class GuiTests(unittest.TestCase):
  def test_input_gain_is_independent_of_volume_and_is_written_to_backend(self):
   window,state=self.native_window(line_monitor={'outputs':[],'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True,target='default',gain_db=0)]})
   self.assertTrue(hasattr(window,'line_gain'),'Input playback gain control is missing')
-  window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  window.show();window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
   self.assertEqual(window.line_gain.value(),0);window.line_gain.setValue(6);wait(.5)
   device=json.loads(state.read_text())['line_monitor']['devices'][0]
   self.assertEqual(device['gain_db'],6);self.assertEqual(device['volume'],52)
  def test_input_error_disables_stale_controls_without_dumping_traceback_in_page(self):
   window,state=self.native_window(line_monitor={'devices':[dict(id='alsa_card.realtek',description='Realtek',volume=52,mute=False,enabled=True)]})
-  window.tabs.setCurrentWidget(window.inputs_page);wait(.25);self.assertTrue(window.line_slider.isEnabled())
+  window.show();window.tabs.setCurrentWidget(window.inputs_page);wait(.25);self.assertTrue(window.line_slider.isEnabled())
   data=json.loads(state.read_text());data['line_error']='Traceback (most recent call last):\n  internal frame\nTypeError: simulated backend failure';state.write_text(json.dumps(data));window.refresh_line();wait(.2)
   self.assertFalse(window.line_slider.isEnabled());self.assertNotIn('Traceback',window.line_status.text());self.assertIn('simulated backend failure',window.line_status.text())
   self.assertIn('Traceback',window.line_status.toolTip())
   del data['line_error'];state.write_text(json.dumps(data));window.refresh_line();wait(.2);self.assertTrue(window.line_slider.isEnabled())
+ def test_hidden_and_minimized_polling_skips_line_status_and_refreshes_on_restore(self):
+  window,state=self.native_window(line_monitor={'devices':[dict(id='realtek',description='Realtek',volume=52,mute=False,enabled=True)]})
+  self.assertGreaterEqual(window.timer.interval(),9000)
+  window.show();window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  self.assertEqual(window.timer.interval(),1500);self.assertEqual(window.line_slider.value(),52)
+  window.hide();wait(.1);self.assertGreaterEqual(window.timer.interval(),9000)
+  data=json.loads(state.read_text());data['line_monitor']['devices'][0]['volume']=22;state.write_text(json.dumps(data))
+  window.refresh();wait(.2);self.assertEqual(window.line_slider.value(),52)
+  window.show();wait(.25);self.assertEqual(window.line_slider.value(),22);self.assertEqual(window.timer.interval(),1500)
+  window.showMinimized();wait(.15);self.assertGreaterEqual(window.timer.interval(),9000)
+  data['line_monitor']['devices'][0]['volume']=33;state.write_text(json.dumps(data))
+  window.refresh();wait(.2);self.assertEqual(window.line_slider.value(),22)
+  window.showNormal();wait(.25);self.assertEqual(window.line_slider.value(),33);self.assertEqual(window.timer.interval(),1500)
+ def test_unmodified_device_lists_do_not_rebuild_combo_models(self):
+  window,state=self.native_window(line_monitor={'outputs':[dict(name='alsa_output.usb',description='USB')],'devices':[dict(id='realtek',description='Realtek',volume=52,mute=False,enabled=True)]})
+  window.show();window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  calls=[]
+  for combo in (window.device,window.line_device,window.line_output):
+   combo.model().rowsInserted.connect(lambda *args:calls.append('inserted'))
+   combo.model().rowsRemoved.connect(lambda *args:calls.append('removed'))
+   combo.model().modelReset.connect(lambda *args:calls.append('reset'))
+  for _ in range(2):window.refresh();wait(.15)
+  self.assertEqual(calls,[])
+  data=json.loads(state.read_text());data['devices'][0]['description']='Novos alto-falantes';data['line_monitor']['outputs'][0]['description']='Novo USB';state.write_text(json.dumps(data))
+  window.refresh();wait(.25)
+  self.assertEqual(window.device.itemText(1),'Novos alto-falantes');self.assertEqual(window.line_output.itemText(1),'Novo USB');self.assertTrue(calls)
+ def test_volume_control_responsive_and_coalesces_while_backend_is_busy(self):
+  window,state=self.native_window(volume_delay=.65)
+  window.slider.setValue(44);wait(.27);self.assertTrue(window.busy)
+  self.assertTrue(window.slider.isEnabled())
+  window.slider.setValue(55);window.slider.setValue(81);window.slider.setValue(30);wait(.27)
+  self.assertEqual(window.slider.value(),30);self.assertEqual(window.number.text(),'30%');wait(1.35)
+  self.assertEqual(json.loads(state.read_text())['volume'],30)
+  self.assertEqual(state.with_name('volume_calls.jsonl').read_text().splitlines(),['44','30'])
+ def test_delayed_status_cannot_rollback_new_volume_after_application(self):
+  window,state=self.native_window()
+  data=json.loads(state.read_text());data['status_delay']=.65;state.write_text(json.dumps(data))
+  window.refresh();wait(.08);window.slider.setValue(68);wait(.8)
+  self.assertEqual(json.loads(state.read_text())['volume'],68);self.assertEqual(window.slider.value(),68);self.assertEqual(window.number.text(),'68%')
+ def test_delayed_line_status_cannot_rollback_new_volume_and_gain(self):
+  window,state=self.native_window(line_monitor={'devices':[dict(id='realtek',description='Realtek',volume=52,mute=False,enabled=True,gain_db=0)]})
+  window.show();window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  data=json.loads(state.read_text());data['line_status_delay']=.65;state.write_text(json.dumps(data))
+  window.refresh_line();wait(.08)
+  window.line_slider.setValue(29);window.line_gain.setValue(4);wait(.8)
+  device=json.loads(state.read_text())['line_monitor']['devices'][0]
+  self.assertEqual((device['volume'],device['gain_db']),(29,4));self.assertEqual((window.line_slider.value(),window.line_gain.value()),(29,4))
+ def test_line_sliders_responsive_and_coalesce_latest_volume_and_gain(self):
+  window,state=self.native_window(line_delay=.65,line_monitor={'devices':[dict(id='realtek',description='Realtek',volume=52,mute=False,enabled=True)]})
+  window.show();window.tabs.setCurrentWidget(window.inputs_page);wait(.25)
+  window.line_slider.setValue(44);wait(.27);self.assertTrue(window.busy)
+  self.assertTrue(window.line_slider.isEnabled());self.assertTrue(window.line_gain.isEnabled())
+  window.line_slider.setValue(55);window.line_gain.setValue(6);window.line_slider.setValue(30);wait(.27);window.line_gain.setValue(8);wait(1.5)
+  device=json.loads(state.read_text())['line_monitor']['devices'][0]
+  self.assertEqual(device['volume'],30);self.assertEqual(device['gain_db'],8)
+  calls=[json.loads(line) for line in state.with_name('line_calls.jsonl').read_text().splitlines()]
+  self.assertEqual(calls,[{'id':'realtek','volume':44},{'id':'realtek','volume':30,'gain_db':8}])
  def test_sound_controls_remain_editable_and_only_latest_snapshot_is_queued(self):
   window,state=self.native_window(sound_delay=.65,sound={'eq_enabled':True})
   window.drive.setValue(15);wait(.43)

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """DSP inside real output nodes; KDE remains the owner of routing and volume."""
 from pathlib import Path
-import argparse,ast,hashlib,json,os,shutil,signal,subprocess,sys,tempfile,time
+import argparse,ast,copy,hashlib,json,os,shutil,signal,subprocess,sys,tempfile,time
 import bridge as b
 import sound
 import updater
 import audio_routes
 import native_volume
+from pulse_events import PulseEvents
 
 RULE=b.HOME_DIR/'.config/wireplumber/wireplumber.conf.d/93-open-audio-bridge-native.conf'
 DROPIN=b.HOME_DIR/'.config/systemd/user/pipewire.service.d/91-open-audio-bridge-native.conf'
@@ -59,6 +60,43 @@ def nodes():
  return {o['info']['props']['node.name']:o for o in json.loads(b.run(['pw-dump']).stdout) if o.get('type')=='PipeWire:Interface:Node' and 'node.name' in o.get('info',{}).get('props',{})}
 def params(node):
  return {k:v for obj in node.get('info',{}).get('params',{}).get('Props',[]) for k,v in zip(obj.get('params',[])[::2],obj.get('params',[])[1::2])}
+class NativeSnapshots:
+ """Use Pulse events to refresh snapshots without slowing the mixer guard."""
+ def __init__(self,events,sink_reader=None,node_reader=None,interval=1.):
+  self.events=events;self.sink_reader=sink_reader or b.sinks;self.node_reader=node_reader or nodes
+  self.interval=interval;self.items=[];self.current={};self.config=None
+  self.sink_time=self.node_time=float('-inf');self.identity=None;self.dirty=True;self.sinks_fresh=False
+
+ @staticmethod
+ def signature(items):
+  keys=('object.serial','device.id','device.name','device.profile.name','device.bus',
+        'device.bus-path','alsa.card','alsa.id','api.alsa.pcm.card')
+  return tuple(sorted(((native_volume.device_key(s),s.get('index'),s.get('state'),
+                       tuple(sorted(s.get('flags',[]))),
+                       tuple(s.get('properties',{}).get(k) for k in keys)) for s in items),
+                      key=lambda entry:entry[0]))
+
+ def invalidate(self):
+  self.dirty=True
+
+ def read(self,config,now,force=False):
+  events=self.events.poll(now)
+  full=force or self.dirty or events is None or config!=self.config
+  events=events or set()
+  topology=any(kind in ('card','server') or (kind=='sink' and action!='change')
+               for action,kind in events)
+  self.sinks_fresh=full or topology or any(kind=='sink' for _,kind in events) or now-self.sink_time>=self.interval
+  if self.sinks_fresh:
+   self.items=candidates(self.sink_reader());self.sink_time=now
+   identity=self.signature(self.items)
+   topology=topology or identity!=self.identity
+   self.identity=identity
+  if full or topology or now-self.node_time>=self.interval:
+   self.current=self.node_reader();self.node_time=now
+  if config!=self.config:self.config=copy.deepcopy(config)
+  self.dirty=False
+  return self.items,self.current
+
 def owns_node(node):return 'oab_native_volume:Curve' in params(node)
 def serial(node):return str(node['info']['props'].get('object.serial',node['id']))
 def raw_levels(sink):return [v['value'] for v in sink['volume'].values()]
@@ -94,11 +132,12 @@ def observe_levels(store,items,owned):
  try:
   with (b.STATE/'native.lock').open('a') as lock:
    try:b.fcntl.flock(lock,b.fcntl.LOCK_SH|b.fcntl.LOCK_NB)
-   except BlockingIOError:return
+   except BlockingIOError:return False
    for sink in items:
     record=owned.get(sink['name'])
     if record is not None and record.get('device_key',native_volume.device_key(sink))==native_volume.device_key(sink):store.observe(sink)
- except (OSError,ValueError):pass
+  return True
+ except (OSError,ValueError):return False
 def remember_restored(store,sink,prior):
  try:
   confirmed=b.sink_by_name(sink['name'])
@@ -446,11 +485,12 @@ def daemon():
   nonlocal stopping;stopping=True
  signal.signal(signal.SIGTERM,stop);signal.signal(signal.SIGINT,stop)
  from native_mixer_guard import MixerGuard
- guard=MixerGuard();refresh=MixerRefreshTracker()
+ guard=MixerGuard();refresh=MixerRefreshTracker();events=PulseEvents();snapshots=NativeSnapshots(events)
  recover();owned={};last=None;last_owned=None;attempted=();retry_at=0;mixer_error='';levels=level_store();arrivals=native_volume.ArrivalTracker()
+ pending=False;deferred_mixer=False
  try:
   while not stopping:
-   config=settings();items=candidates(b.sinks())
+   config=settings();items,current=snapshots.read(config,time.monotonic(),force=pending or deferred_mixer)
    signature=pending_mixers(config,items);deferred_mixer=False
    if not signature:attempted=();mixer_error=''
    elif signature!=attempted or time.monotonic()>=retry_at:
@@ -459,11 +499,16 @@ def daemon():
     try:
      if prepare_mixers_daemon():
       attempted=signature;retry_at=time.monotonic()+15
-      items=candidates(b.sinks());config=settings();mixer_error=''
+      config=settings();items,current=snapshots.read(config,time.monotonic(),force=True);mixer_error=''
      else:deferred_mixer=True;mixer_error=''
     except (b.BridgeError,ValueError,OSError) as e:
      attempted=signature;retry_at=time.monotonic()+15;mixer_error=str(e)
-   current=nodes();wanted=selected_names(config,items) if config.get('enabled') else set()
+     # Failed migration can also recreate nodes while rolling back.
+     items,current=snapshots.read(config,time.monotonic(),force=True)
+   wanted=selected_names(config,items) if config.get('enabled') else set()
+   # The Pulse sink can be announced before its node is visible in pw-dump.
+   # Retry at the original poll cadence until both views agree.
+   if wanted-current.keys():snapshots.invalidate()
    guard.retain(items)
    arrivals.retain({(native_volume.device_key(s),serial(current[s['name']])) for s in items if s['name'] in wanted and s['name'] in current})
    errors=[mixer_error] if mixer_error else [];pending=False;changed_ports=set()
@@ -471,7 +516,8 @@ def daemon():
     node=current.get(name);sink=next((s for s in items if s['name']==name),None)
     if not node or serial(node)!=record['serial']:owned.pop(name,None)
     elif name not in wanted or record['curve']!=config.get('curve','boost') or record.get('sound')!=sound.normalize(config.get('sound')):
-     if sink:detach(node,sink)
+     if sink:
+      snapshots.invalidate();detach(node,sink)
      owned.pop(name,None)
     elif sink and record.get('device_key')!=native_volume.device_key(sink):
      # A card can change its physical port without changing the PipeWire node.
@@ -481,7 +527,7 @@ def daemon():
      prior=levels.restore_for(sink,allow_restore=config.get('autostart',True))
      if prior is not None:
       try:
-       b.run(['pactl','set-sink-mute',name,'1']);restore_levels({name:prior})
+       snapshots.invalidate();b.run(['pactl','set-sink-mute',name,'1']);restore_levels({name:prior})
        remember_restored(levels,sink,prior)
       except b.BridgeError as e:
        try:restore_levels({name:{'volume':raw_levels(sink),'mute':sink['mute']}})
@@ -497,7 +543,7 @@ def daemon():
     try:
      if repair_mixer_drift(guard,sink,node,record,config):
       # Observe the corrected logical level on the next fresh snapshot.
-      changed_ports.add(name)
+      snapshots.invalidate();changed_ports.add(name)
       continue
      # USB audio drivers may serve a stale cached physical value when the
      # receiver has its own volume state. Resend the known target once after
@@ -511,7 +557,10 @@ def daemon():
     except (b.BridgeError,ValueError,OSError) as exc:errors.append('ALSA: '+str(exc))
    # Only save levels from already attached live nodes; never from a transient
    # startup snapshot or the teardown path in recover().
-   observe_levels(levels,[s for s in items if s['name'] not in changed_ports],owned)
+   # Never persist a cached sample from a temporary mute/transition
+   # after the writer releases its lock. Retry a fresh read if it was busy.
+   if snapshots.sinks_fresh and not observe_levels(levels,[s for s in items if s['name'] not in changed_ports],owned):
+    snapshots.invalidate()
    for sink in items:
     name=sink['name'];node=current.get(name)
     if name not in wanted or name in owned or not node:continue
@@ -522,7 +571,7 @@ def daemon():
      pending=True;continue
     prior=levels.restore_for(sink,allow_restore=config.get('autostart',True))
     try:
-     attach(node,sink,config.get('curve','boost'),owned,config.get('sound'),prior=prior)
+     snapshots.invalidate();attach(node,sink,config.get('curve','boost'),owned,config.get('sound'),prior=prior)
      if prior is not None:
       # Mark this boot only after successful restoration, and keep records for
       # disconnected devices until they actually arrive.
@@ -539,8 +588,10 @@ def daemon():
    if result!=last:b.save(READY,result);last=result
    time.sleep(.2)
  finally:
-  try:guard.close()
-  finally:recover()
+  try:events.close()
+  finally:
+   try:guard.close()
+   finally:recover()
 
 def wait_ready():
  pid=int(b.run(['systemctl','--user','show','open-audio-bridge','--property=MainPID','--value']).stdout.strip() or 0)
@@ -588,9 +639,14 @@ def disable():
 
 def configure(key,value):
  config=settings()
+ if key=='target' and isinstance(value,str) and value==config.get('target','default'):return
  if key=='target' and value!='default' and value not in {s['name'] for s in candidates(b.sinks())}:raise b.BridgeError('Saída estéreo indisponível.')
- if key=='curve' and value not in ['normal','boost']:raise b.BridgeError('Curva inválida.')
- if key=='sound':value=sound.normalize(value)
+ if key=='curve':
+  if value not in ['normal','boost']:raise b.BridgeError('Curva inválida.')
+  if value==config.get('curve','boost'):return
+ if key=='sound':
+  value=sound.normalize(value)
+  if value==sound.normalize(config.get('sound')):return
  previous=config.copy();levels={};converted={}
  if key in ['curve','sound'] and config.get('enabled'):
   items=candidates(b.sinks())

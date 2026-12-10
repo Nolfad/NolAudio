@@ -243,7 +243,8 @@ class NativeDaemonVolumeTests(unittest.TestCase):
             if clock[0] >= duration:
                 handlers[native.signal.SIGTERM]()
 
-        with mock.patch.object(native, 'settings', return_value=self.config), \
+        with mock.patch.object(native, 'PulseEvents', return_value=mock.Mock(poll=mock.Mock(return_value=None))), \
+                mock.patch.object(native, 'settings', return_value=self.config), \
                 mock.patch.object(native, 'recover'), \
                 mock.patch.object(native, 'nodes', side_effect=fake_nodes), \
                 mock.patch.object(native.b, 'sinks', side_effect=lambda: items.copy()), \
@@ -325,5 +326,5 @@ class NativeDaemonVolumeTests(unittest.TestCase):
         self.set_levels(self.primary, (65536, 65536), True)
         with (self.state / 'native.lock').open('a') as lock:
             native.b.fcntl.flock(lock, native.b.fcntl.LOCK_EX)
-            native.observe_levels(saved, [self.primary], {self.primary['name']: {}})
+            self.assertFalse(native.observe_levels(saved, [self.primary], {self.primary['name']: {}}))
         self.assertEqual(self.Store(self.path, 'new-boot').restore_for(self.primary), level())

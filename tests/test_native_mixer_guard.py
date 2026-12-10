@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch, call
 
 import native_mixer
+import native_mixer_guard
 from native_mixer_guard import MixerGuard, MixerReading, _AlsaMixer
 
 
@@ -76,6 +77,26 @@ class MixerGuardTests(unittest.TestCase):
         folder = self.sysfs/'class'/'input'
         folder.mkdir(parents=True, exist_ok=True)
         (folder/f'event{index}').symlink_to(event)
+
+    def test_observation_reuses_topology_but_write_revalidates_route(self):
+        # Repeated raw reads in the steady-state loop must not reparse the
+        # profile and enumerate USB input interfaces on every tick.
+        with patch.object(native_mixer_guard, '_route_targets', wraps=native_mixer_guard._route_targets) as parse:
+            first=self.guard.inspect(self.sink,self.managed)
+            second=self.guard.inspect(self.sink,self.managed)
+            self.assertEqual(first,second)
+            self.assertEqual(parse.call_count,1)
+            # A changed physical route invalidates the cached read immediately.
+            self.sink['active_port']=self.headphones
+            self.assertNotEqual(self.guard.inspect(self.sink,self.managed),first)
+            self.assertEqual(parse.call_count,2)
+            self.sink['active_port']=self.primary
+            # A write must consult the actual file even if cached observations
+            # still believe the old route is valid.
+            common=next((self.profile.parent.parent/'paths').glob('*common.conf'))
+            common.write_text(common.read_text().replace('volume = 60','volume = off'))
+            self.assertFalse(self.guard.repair(self.sink,self.managed,first))
+            self.backend.write_if.assert_not_called()
 
     def test_only_active_prepared_numeric_playback_step_drift_is_repaired(self):
         drift = self.guard.inspect(self.sink, self.managed)

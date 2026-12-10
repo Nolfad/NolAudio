@@ -1,5 +1,6 @@
 import os,sys,tempfile,time,unittest
 from pathlib import Path
+from unittest import mock
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from PyQt5 import QtCore,QtWidgets as W
@@ -20,6 +21,14 @@ class MeterTests(unittest.TestCase):
   self.assertEqual(slider.level,-15);self.assertEqual(slider.peak,-9)
   self.assertFalse(slider.grab().isNull())
   slider.clear_meter();self.assertEqual(slider.level,-80)
+ def test_identical_meter_and_animation_values_do_not_schedule_repaint(self):
+  slider=MeterSlider()
+  with mock.patch.object(slider,'update') as update:
+   slider.set_meter_db(-20,-9);slider.set_meter_db(-20,-9);self.assertEqual(update.call_count,1)
+   slider.set_meter_db(-20.000001,-9);self.assertEqual(update.call_count,2)
+   slider.set_animation_position(1.001);slider.set_animation_position(1.001);self.assertEqual(update.call_count,3)
+   slider.set_animation_position(1.002);slider.set_animation_position();slider.set_animation_position()
+   self.assertEqual(update.call_count,5)
  def test_animation_paints_distinct_intermediate_frames_in_native_styles(self):
   for name in ('Fusion','Breeze'):
    style=W.QStyleFactory.create(name)

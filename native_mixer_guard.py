@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import struct
 import threading
+import time
 
 import native_mixer
 
@@ -401,9 +402,12 @@ class MixerGuard:
         self.sysfs = Path(sysfs).resolve()
         self._factory = backend_factory
         self._handles = {}
+        self._contexts = {}
         self._lock = threading.RLock()
 
     def _discard(self, identity):
+        for key in list(self._contexts):
+            if key[0] == identity:self._contexts.pop(key,None)
         backend = self._handles.pop(identity, None)
         if backend is not None:
             backend.close()
@@ -413,17 +417,33 @@ class MixerGuard:
             if old[0] == identity[0] and old != identity:
                 self._discard(old)
 
-    def _context(self, sink, managed):
+    def _context(self, sink, managed, *, observation=False):
         identity = _card_identity(sink, self.sysfs)
         if identity is None:
             return None
         self._remove_reused_cards(identity)
-        if not isinstance(managed, dict) or not _has_usb_volume_keys(identity, self.sysfs):
+        if not isinstance(managed, dict):
             return None
-        route = _route_targets(sink, managed)
-        if route is None:
-            return None
-        return identity, *route
+        # Cache only the static path/HID lookup for regular READS. Device and
+        # route identity are still checked every tick; write paths deliberately
+        # reparse the actual profile and USB topology without this cache.
+        props=sink.get('properties',{})
+        port=sink.get('active_port')
+        if isinstance(port,dict):port=port.get('name')
+        key=(identity,sink.get('name'),sink.get('index'),props.get('object.serial'),
+             props.get('device.profile.name'),port,bool(sink.get('ports')),
+             str(managed.get('profile')),managed.get('policy','reserve'))
+        now=time.monotonic()
+        if observation:
+            cached=self._contexts.get(key)
+            if cached is not None and now<cached[0]:return cached[1]
+        route=_route_targets(sink,managed) if _has_usb_volume_keys(identity,self.sysfs) else None
+        context=(identity,*route) if route is not None else None
+        if observation:
+            for old in list(self._contexts):
+                if old[:2]==key[:2] and old!=key:self._contexts.pop(old,None)
+            self._contexts[key]=(now+1.0,context)
+        return context
 
     def _inspect(self, context):
         identity, route, targets = context
@@ -451,7 +471,7 @@ class MixerGuard:
 
     def inspect(self, sink, managed):
         with self._lock:
-            context = self._context(sink, managed)
+            context = self._context(sink, managed, observation=True)
             if context is None:
                 return []
             result = self._inspect(context)
@@ -546,11 +566,14 @@ class MixerGuard:
         """Release handles for disconnected/unowned cards."""
         with self._lock:
             connected = {_card_identity(s, self.sysfs) for s in sinks}
+            for key in list(self._contexts):
+                if key[0] not in connected:self._contexts.pop(key,None)
             for identity in list(self._handles):
                 if identity not in connected:
                     self._discard(identity)
 
     def close(self):
         with self._lock:
+            self._contexts.clear()
             for identity in list(self._handles):
                 self._discard(identity)

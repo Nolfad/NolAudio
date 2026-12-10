@@ -13,10 +13,13 @@ class MeterSlider(W.QSlider):
   self.setFixedWidth(46)
   self.setTickPosition(W.QSlider.TicksLeft)
  def set_meter_db(self,level,peak=None):
-  self.level=clamp(level);self.peak=clamp(level if peak is None else peak);self.update()
+  level,peak=clamp(level),clamp(level if peak is None else peak)
+  if level==self.level and peak==self.peak:return
+  self.level=level;self.peak=peak;self.update()
  def clear_meter(self):
   self.set_meter_db(FLOOR)
  def set_animation_position(self,position=None):
+  if position==self.animation_position:return
   self.animation_position=position;self.update()
  def paintEvent(self,event):
   if self.animation_position is None:super().paintEvent(event)

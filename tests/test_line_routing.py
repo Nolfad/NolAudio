@@ -1,4 +1,4 @@
-import sys,unittest,tempfile,os
+import sys,unittest,tempfile,os,copy,collections
 from unittest import mock
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -19,7 +19,119 @@ class Graph:
  def __init__(self):self.active={};self.counter=0;self.adjustments=[]
  def spawn(self,route):
   self.counter+=1;key=self.counter;self.active[key]=dict(route);return Child(self,key)
- def adjust(self,child,route):self.active[child.key].update(volume=route['volume'],mute=route['mute']);self.adjustments.append(child.key)
+ def adjust(self,child,route):self.active[child.key].update(volume=route['volume'],mute=route['mute']);self.adjustments.append(child.key);return True
+
+class RouteEvents:
+ def __init__(self):self.events=None
+ def poll(self, now):return self.events
+ def close(self):pass
+
+class LineState:
+ def __init__(self):
+  self.config=copy.deepcopy(CONFIG);self.cards=[copy.deepcopy(CARD)];self.sources=[copy.deepcopy(SOURCE)]
+  self.sinks=copy.deepcopy(SINKS);self.default=SINKS[0]['name'];self.queries=collections.Counter()
+ def read_config(self):return copy.deepcopy(self.config)
+ def _json(self,kind):self.queries[kind]+=1;return copy.deepcopy(getattr(self,kind))
+ def _checked(self,args):
+  self.queries['default']+=1;return mock.Mock(stdout=self.default)
+ def prepare_capture(self,card,source):pass
+
+class PollerTests(unittest.TestCase):
+ def setUp(self):
+  self.assertTrue(hasattr(lr,'RoutingPoller'),'Subscription-aware routing poller is missing')
+  self.state=LineState();self.events=RouteEvents();self.graph=Graph()
+  self.controller=lr.Controller(self.graph.spawn,self.graph.adjust)
+  self.poller=lr.RoutingPoller(self.controller,self.events,fallback=1.2)
+  import line_monitor as lm
+  self.original=[]
+  for method in ('read_config','_json','_checked','prepare_capture'):
+   p=mock.patch.object(lm,method,getattr(self.state,method));p.start();self.addCleanup(p.stop)
+  self.assertIn('alsa_card.realtek',self.poller.tick(0)['routes'])
+  self.state.queries.clear();self.graph.adjustments.clear()
+  self.events.events=set()
+ def test_no_expensive_queries_while_steady_before_bounded_fallback(self):
+  for now in (.3,.6,.9):
+   self.poller.tick(now)
+  self.assertFalse(self.state.queries)
+  self.assertFalse(self.graph.adjustments)
+  self.poller.tick(1.2)
+  self.assertEqual(self.state.queries,dict(cards=1,sources=1,sinks=1,default=1))
+  self.assertEqual(len(self.graph.adjustments),1)
+ def test_wheel_sink_change_does_not_rebuild_route_or_adjust_stream(self):
+  self.events.events={('change','sink')}
+  self.poller.tick(.3)
+  self.assertEqual(self.state.queries,dict(sinks=1))
+  self.assertFalse(self.graph.adjustments)
+  self.assertEqual(self.graph.counter,1)
+ def test_sink_and_monitor_source_volume_events_do_not_query_cards_or_default(self):
+  self.events.events={('change','sink'),('change','source')}
+  self.poller.tick(.3)
+  self.assertEqual(self.state.queries,dict(sinks=1,sources=1))
+  self.assertFalse(self.graph.adjustments)
+  self.assertEqual(self.graph.counter,1)
+ def test_line_settings_and_stream_change_applied_immediately_without_topology_poll(self):
+  self.state.config['devices']['alsa_card.realtek'].update(volume=12,mute=True,gain_db=3)
+  self.events.events={('change','sink-input')}
+  self.poller.tick(.3)
+  self.assertFalse(self.state.queries)
+  self.assertEqual(self.graph.counter,1)
+  self.assertEqual(next(iter(self.graph.active.values()))['volume'],12)
+  self.assertTrue(next(iter(self.graph.active.values()))['mute'])
+ def test_default_and_source_events_recreate_route_or_disconnect_without_waiting_for_fallback(self):
+  self.state.default=SINKS[1]['name'];self.events.events={('change','server')}
+  result=self.poller.tick(.3)
+  self.assertEqual(result['routes']['alsa_card.realtek']['sink'],SINKS[1]['name'])
+  self.assertEqual(self.graph.counter,2)
+  self.state.sources=[];self.events.events={('remove','source')}
+  result=self.poller.tick(.6)
+  self.assertFalse(result['routes']);self.assertFalse(self.graph.active)
+ def test_exited_loopback_recovers_even_without_event(self):
+  self.controller.children['alsa_card.realtek'][0].dead=True
+  self.poller.tick(.3)
+  self.assertEqual(self.graph.counter,2)
+  self.assertFalse(self.state.queries)
+ def test_dead_subscription_preserves_old_authoritative_poll_rate(self):
+  self.events.events=None
+  self.poller.tick(.3);self.poller.tick(.6)
+  self.assertEqual(self.state.queries,dict(cards=2,sources=2,sinks=2,default=2))
+ def test_unrelated_client_events_do_not_create_query_feedback(self):
+  self.events.events={('new','client'),('remove','client'),('change','source-output')}
+  self.poller.tick(.3)
+  self.assertFalse(self.state.queries)
+  self.assertFalse(self.graph.adjustments)
+ def test_unconnected_stream_is_retried_at_fast_cadence_without_polling_all_devices(self):
+  self.controller.adjust=mock.Mock(side_effect=[False,True])
+  self.events.events={('new','sink-input')}
+  self.assertFalse(self.poller.tick(.3)['routes'])
+  self.events.events=set()
+  self.assertIn('alsa_card.realtek',self.poller.tick(.6)['routes'])
+  self.assertEqual(self.controller.adjust.call_count,2)
+  self.assertFalse(self.state.queries)
+ def test_source_recreation_with_same_index_reprepares_but_unrelated_hotplug_does_not(self):
+  self.state.sources[0]['properties']['object.serial']='56'
+  self.events.events={('change','source')}
+  self.poller.tick(.3)
+  import line_monitor as lm
+  with mock.patch.object(lm,'prepare_capture') as prepare:
+   self.state.sources.append(dict(SOURCE,name='alsa_input.unrelated',index=99,
+                                  properties={'alsa.card':'8','object.serial':'90'}))
+   self.events.events={('new','source')}
+   self.poller.tick(.6)
+   prepare.assert_not_called()
+   self.state.sources[0]['properties']['object.serial']='57'
+   self.events.events={('remove','source'),('new','source')}
+   self.poller.tick(.9)
+   prepare.assert_called_once()
+ def test_revision_monitor_avoids_rehash_and_detects_same_size_mtime_replacement(self):
+  with tempfile.TemporaryDirectory() as root:
+   p=Path(root)/'route.py';p.write_text('old');stamp=p.stat().st_mtime_ns
+   with mock.patch.object(lr,'implementation_revision',wraps=lr.implementation_revision) as revision:
+    monitor=lr.RevisionMonitor(paths=[p],interval=2)
+    self.assertFalse(monitor.changed(.3));self.assertFalse(monitor.changed(.6))
+    self.assertEqual(revision.call_count,1)
+    p.write_text('new');os.utime(p,ns=(stamp,stamp))
+    self.assertTrue(monitor.changed(.9))
+    self.assertEqual(revision.call_count,2)
 
 class RoutingTests(unittest.TestCase):
  def setUp(self):self.assertIsNotNone(lr,'Default-output Line-in routing is not implemented')
@@ -69,6 +181,23 @@ class RoutingTests(unittest.TestCase):
   # +6.0206 dB doubles amplitude: the Pulse volume value rises by cube root 2.
   self.assertEqual(lr.playback_level({'volume':50,'gain_db':6.020599913279624}),41285)
   self.assertEqual(lr.playback_level({'volume':0,'gain_db':18}),0)
+ def test_all_routes_share_one_stream_snapshot_after_spawn(self):
+  import line_monitor as lm
+  self.assertTrue(hasattr(lr,'StreamAdjuster'))
+  r=self.routes()['alsa_card.realtek']
+  routes={r['identity']:r, 'second':dict(r,identity='second')}
+  streams=[{'index':index,'sink':r['sink_index'],'mute':r['mute'],
+            'properties':{'node.name':'output.'+lr._name(identity)},
+            'volume':{'L':{'value':lr.playback_level(r)},'R':{'value':lr.playback_level(r)}}}
+           for index,identity in enumerate(routes)]
+  adjuster=lr.StreamAdjuster();g=Graph()
+  controller=lr.Controller(g.spawn,adjuster,begin_adjust=adjuster.reset)
+  with mock.patch.object(lm,'_json',return_value=streams) as read,mock.patch.object(lm,'_checked') as write:
+   self.assertTrue(all(controller.update(routes).values()))
+   self.assertEqual(read.call_count,1)
+   self.assertTrue(all(controller.update(routes).values()))
+   self.assertEqual(read.call_count,2)
+   write.assert_not_called()
  def test_update_detection_uses_contents_even_with_preserved_size_and_mtime(self):
   self.assertTrue(hasattr(lr,'implementation_revision'),'Active daemon cannot detect installed code updates')
   with tempfile.TemporaryDirectory() as root:
