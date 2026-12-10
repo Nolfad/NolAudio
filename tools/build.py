@@ -16,7 +16,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     'bridge.py', 'gui.py', 'meter_ui.py', 'spectrum.py', 'install.py', 'oab.py', 'Instalar.desktop',
-    'README.md', 'CHANGELOG.md', 'LICENSE', 'tools/build.py', 'native.py', 'legacy.py', 'native_mixer.py', 'native_volume.py', 'audio_routes.py', 'line_monitor.py', 'line_routing.py', 'sound.py', 'updater.py', 'tools/build_deb.py', 'tools/build_arch.py',
+    'README.md', 'CHANGELOG.md', 'LICENSE', 'tools/build.py', 'native.py', 'legacy.py', 'native_mixer.py', 'native_mixer_guard.py', 'native_volume.py', 'audio_routes.py', 'line_monitor.py', 'line_routing.py', 'sound.py', 'updater.py', 'tools/build_deb.py', 'tools/build_arch.py',
 )
 
 

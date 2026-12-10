@@ -34,6 +34,13 @@ class UpdaterTests(unittest.TestCase):
    with self.assertRaisesRegex(ValueError,'legacy.py'):updater.extract_release(package,Path(folder)/'missing',version)
    extras[root+'legacy.py']='# fixture';package.write_bytes(self.archive(version,extras=extras))
    self.assertTrue((updater.extract_release(package,Path(folder)/'complete',version)/'legacy.py').is_file())
+ def test_wheel_guard_release_requires_guard_module(self):
+  with tempfile.TemporaryDirectory() as folder:
+   version='1.2.1';root='open-audio-bridge-'+version+'/';package=Path(folder)/'new.zip'
+   extras={root+'native_volume.py':'# fixture',root+'legacy.py':'# fixture'};package.write_bytes(self.archive(version,extras=extras))
+   with self.assertRaisesRegex(ValueError,'native_mixer_guard.py'):updater.extract_release(package,Path(folder)/'missing',version)
+   extras[root+'native_mixer_guard.py']='# fixture';package.write_bytes(self.archive(version,extras=extras))
+   self.assertTrue((updater.extract_release(package,Path(folder)/'complete',version)/'native_mixer_guard.py').is_file())
  def test_notification_fallback_only_when_tray_cannot_deliver(self):
   with mock.patch.object(updater,'notify_running_gui',return_value=True) as tray,mock.patch.object(updater.b,'run') as run:
    self.assertTrue(updater.send_notification('1.0.1',False));tray.assert_called_once_with('1.0.1',False);run.assert_not_called()

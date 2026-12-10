@@ -327,11 +327,62 @@ def prepare_mixers_daemon():
   prepare_mixers()
  return True
 
+def mixer_guard_profile(sink,node,record,config):
+ # The guard follows only a graph this service currently owns. Its backend
+ # independently validates USB/HID topology, the active ACP path and ALSA step.
+ if not config.get('enabled') or not record or not node:return None
+ name=sink.get('name')
+ if not isinstance(name,str) or not name.startswith('alsa_output.') or config.get('target','default') not in ('default',name):return None
+ if 'HW_VOLUME_CTRL' in sink.get('flags',[]) or not owns_node(node):return None
+ if record.get('serial')!=serial(node) or record.get('device_key')!=native_volume.device_key(sink):return None
+ return config.get('mixer_cards',{}).get(sink.get('properties',{}).get('device.name'))
+
+def repair_mixer_drift(guard,sink,node,record,config):
+ """Re-arm a managed physical mixer without issuing a second wheel event."""
+ managed=mixer_guard_profile(sink,node,record,config)
+ if not managed or not guard.inspect(sink,managed):return False
+ name=sink['name']
+ # A hardware event can arrive during an EQ update, port switch, disable or
+ # uninstall. Don't write to an obsolete mixer or race the installer.
+ with (b.STATE/'native.lock').open('a') as lock:
+  try:b.fcntl.flock(lock,b.fcntl.LOCK_EX|b.fcntl.LOCK_NB)
+  except BlockingIOError:return False
+  fresh=b.sink_by_name(name);current=nodes().get(name)
+  latest=settings()
+  if not fresh or mixer_guard_profile(fresh,current,record,latest)!=managed:return False
+  if fresh.get('index')!=sink.get('index') or fresh.get('properties',{}).get('alsa.card')!=sink.get('properties',{}).get('alsa.card'):return False
+  drift=guard.inspect(fresh,managed)
+  if not drift:return False
+  # Several fixed controls can form one gain chain; bound the worst case.
+  jump=sum(max(0.,item.jump_db) for item in drift)
+  # Ordinary wheel movement is already represented by KDE's native volume.
+  # Keep that level intact. Only when restoring a large lost physical gain
+  # at an already over-amplified system volume, preserve a safer listening
+  # level instead of suddenly blasting the headset.
+  levels=raw_levels(fresh);largest=max(levels,default=0)
+  temporary_mute=False
+  try:
+   if jump>3.0 and not fresh['mute']:
+    b.run(['pactl','set-sink-mute',name,'1']);temporary_mute=True
+   if jump>=6.0 and largest>65536:
+    p=min(b.MAX_VOLUME,100*largest/65536)
+    curve=latest.get('curve','boost')
+    safe=min(100.,b.inverse_percent(b.equivalent_percent(p,curve)*10**(-jump/60),curve))
+    b.run(['pactl','set-sink-volume',name]+b.raw_volume_args(safe,[v/largest for v in levels]))
+   return guard.repair(fresh,managed,drift)
+  finally:
+   if temporary_mute:
+    confirmed=b.sink_by_name(name)
+    if confirmed and confirmed.get('index')==fresh.get('index') and native_volume.device_key(confirmed)==native_volume.device_key(fresh):
+     b.run(['pactl','set-sink-mute',name,'0'])
+
 def daemon():
  stopping=False
  def stop(*_):
   nonlocal stopping;stopping=True
  signal.signal(signal.SIGTERM,stop);signal.signal(signal.SIGINT,stop)
+ from native_mixer_guard import MixerGuard
+ guard=MixerGuard()
  recover();owned={};last=None;last_owned=None;attempted=();retry_at=0;mixer_error='';levels=level_store();arrivals=native_volume.ArrivalTracker()
  try:
   while not stopping:
@@ -349,6 +400,7 @@ def daemon():
     except (b.BridgeError,ValueError,OSError) as e:
      attempted=signature;retry_at=time.monotonic()+15;mixer_error=str(e)
    current=nodes();wanted=selected_names(config,items) if config.get('enabled') else set()
+   guard.retain(items)
    arrivals.retain({(native_volume.device_key(s),serial(current[s['name']])) for s in items if s['name'] in wanted and s['name'] in current})
    errors=[mixer_error] if mixer_error else [];pending=False;changed_ports=set()
    for name,record in list(owned.items()):
@@ -372,6 +424,16 @@ def daemon():
        except b.BridgeError:pass
        errors.append(str(e));continue
      owned[name]=dict(record,device_key=native_volume.device_key(sink));changed_ports.add(name)
+   # Restore only the fixed playback element of an active, owned route. The
+   # multimedia key itself remains under the desktop's normal volume handling.
+   for sink in items:
+    name=sink['name'];record=owned.get(name);node=current.get(name)
+    if not record or name in changed_ports:continue
+    try:
+     if repair_mixer_drift(guard,sink,node,record,config):
+      # Observe the corrected logical level on the next fresh snapshot.
+      changed_ports.add(name)
+    except (b.BridgeError,ValueError,OSError) as exc:errors.append('ALSA: '+str(exc))
    # Only save levels from already attached live nodes; never from a transient
    # startup snapshot or the teardown path in recover().
    observe_levels(levels,[s for s in items if s['name'] not in changed_ports],owned)
@@ -401,7 +463,9 @@ def daemon():
    result={'ready':not pending,'pid':os.getpid(),'attached':sorted(owned),'error':'\n'.join(errors)}
    if result!=last:b.save(READY,result);last=result
    time.sleep(.2)
- finally:recover()
+ finally:
+  try:guard.close()
+  finally:recover()
 
 def wait_ready():
  pid=int(b.run(['systemctl','--user','show','open-audio-bridge','--property=MainPID','--value']).stdout.strip() or 0)

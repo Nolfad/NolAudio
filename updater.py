@@ -100,6 +100,7 @@ def extract_release(package,destination,version):
  required=['bridge.py','native.py','updater.py','gui.py','sound.py','oab.py','install.py']
  if version_tuple(version)>=(1,0,1):required.append('native_volume.py')
  if version_tuple(version)>=(1,1,0):required.append('legacy.py')
+ if version_tuple(version)>=(1,2,1):required.append('native_mixer_guard.py')
  for name in required:
   if not (root/name).is_file():raise ValueError('Pacote incompleto: '+name)
  if file_version(root/'bridge.py')!=version:raise ValueError('Versão interna diferente da release.')

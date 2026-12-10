@@ -1,3 +1,9 @@
+# 1.2.1 — 10/12/2026
+
+- Corrige divergência entre volume lógico e controles físicos ALSA reservados em dispositivos USB que também apresentam teclas multimídia de volume. O nível físico do caminho de reprodução ativo é restabelecido somente quando muda; os comandos de volume continuam com o desktop.
+- Identifica dispositivos pela topologia e capacidades do hardware, sem lista de modelos, sem capturar teclas e sem modificar controles de microfone ou rotas inativas.
+- Preserva silêncio, balanço e volume lógico durante correções normais; limita uma restauração potencialmente perigosa quando a atenuação física caiu muito e o volume lógico foi levado acima de 100%.
+
 # 1.2.0 — 08/12/2026
 
 - Nova aba Entradas para ouvir o Line-in junto com o áudio do computador, com volume, mudo e ganho de reprodução de 0 a 18 dB independentes.

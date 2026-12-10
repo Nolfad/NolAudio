@@ -1,4 +1,4 @@
-# NolAudio 1.2.0
+# NolAudio 1.2.1
 
 *Anteriormente Open Audio Bridge.*
 
@@ -106,6 +106,8 @@ Esta versão não é um Flatpak nem foi enviada ao Flathub. O processamento atua
 O efeito é inserido dentro das saídas reais estéreo. No modo automático, as saídas disponíveis ficam preparadas para que a troca no KDE não dependa de abrir a janela. As regras do próprio sistema decidem a saída após uma desconexão. No modo fixo, o efeito aguarda aquela saída; outras continuam com áudio original.
 
 Para controles físicos de volume ALSA, o OAB consulta a escala real do hardware: quando 0 dB corresponde ao último passo e há um passo imediatamente inferior compatível, reserva esse pequeno intervalo para que dispositivos que bloqueiam o aumento de volume no máximo possam continuar enviando o comando. Não há uma lista de modelos. Controles compartilhados com captura, escalas sem dados confiáveis ou passos excessivamente grandes mantêm o comportamento anterior. A migração dos perfis existentes ocorre ao primeiro uso da saída e pode recriar as saídas por alguns instantes uma única vez, preservando as rotas e os níveis.
+
+Em dispositivos USB que expõem controles de volume multimídia no mesmo hardware, o NolAudio acompanha o nível físico reservado do caminho ALSA ativo. Se firmware ou outro ajuste alterar esse nível separadamente, ele restaura apenas o elemento de reprodução preparado. O desktop continua sendo responsável pelo comando da rodinha e pelo volume lógico; não há uma segunda aplicação do mesmo comando nem alteração dos controles de captura. A proteção não necessita de acesso a eventos brutos de entrada. Numa divergência grande com o volume lógico já acima de 100%, o programa reduz preventivamente o volume antes de restaurar o ganho físico.
 
 A integração local foi validada com saídas ALSA USB (HyperX Cloud Flight) e HDMI. Saídas surround e controles de volume por hardware de Bluetooth não são suportados nesta versão. Os microfones não recebem processamento nem alterações de ganho.
 
