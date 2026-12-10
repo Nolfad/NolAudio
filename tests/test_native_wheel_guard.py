@@ -48,9 +48,10 @@ class NativeWheelGuardTests(unittest.TestCase):
         self.record = {'id': self.node['id'], 'serial': native.serial(self.node),
                        'boot': native_volume.boot_id(), 'device_key': native_volume.device_key(self.sink),
                        'curve': 'boost', 'sound': {}}
-        self.guard = mock.Mock(spec=['inspect', 'repair'])
+        self.guard = mock.Mock(spec=['inspect', 'repair', 'rearm'])
         self.guard.inspect.return_value = []
         self.guard.repair.return_value = True
+        self.guard.rearm.return_value = True
         self.stack.enter_context(mock.patch.object(native.b, 'STATE', self.root))
         self.stack.enter_context(mock.patch.object(native, 'settings', side_effect=lambda: self.live_config))
         self.stack.enter_context(mock.patch.object(native.b, 'sink_by_name', side_effect=lambda name:
@@ -261,6 +262,201 @@ class NativeWheelGuardTests(unittest.TestCase):
         self.assertIn(('pactl', 'set-sink-mute', name, '1'), commands)
         self.assertIn(('pactl', 'set-sink-mute', name, '0'), commands)
         self.assert_no_software_volume_write()
+
+
+    def rearm(self):
+        return native.rearm_mixer_volume(self.guard, self.sink, self.node, self.record, self.config)
+
+    def assert_no_volume_or_mute_write(self):
+        self.assert_no_software_volume_write()
+        self.mute.assert_not_called()
+        commands = [c.args[0] for c in self.run.call_args_list if c.args]
+        self.assertFalse(any('set-sink-mute' in command for command in commands), commands)
+
+    def test_rearm_refreshes_fixed_gain_without_extra_logical_volume(self):
+        # The hardware cache may claim equality even when the physical
+        # receiver has diverged. Rearming must not require visible drift.
+        self.guard.inspect.return_value = []
+        self.assertTrue(self.rearm())
+        self.guard.rearm.assert_called_once_with(self.live_sink, self.managed)
+        self.guard.repair.assert_not_called()
+        self.assert_no_volume_or_mute_write()
+
+    def test_rearm_respects_disabled_unselected_and_unmanaged_routes(self):
+        original = self.config.copy()
+        for config in (dict(original, enabled=False),
+                       dict(original, target='alsa_output.other'),
+                       dict(original, mixer_cards={})):
+            with self.subTest(config=config):
+                self.config = self.live_config = config
+                self.guard.reset_mock()
+                self.assertFalse(self.rearm())
+                self.guard.rearm.assert_not_called()
+        self.assert_no_volume_or_mute_write()
+
+    def test_rearm_does_not_touch_non_usb_outputs(self):
+        self.sink['properties']['device.bus'] = 'pci'
+        self.live_sink = copy.deepcopy(self.sink)
+        self.assertFalse(self.rearm())
+        self.guard.rearm.assert_not_called()
+        self.assert_no_volume_or_mute_write()
+
+    def test_rearm_respects_native_lock_contention(self):
+        with (self.root / 'native.lock').open('a') as held:
+            native.b.fcntl.flock(held, native.b.fcntl.LOCK_EX)
+            self.assertFalse(self.rearm())
+            self.guard.rearm.assert_not_called()
+        self.assertTrue(self.rearm())
+        self.guard.rearm.assert_called_once_with(self.live_sink, self.managed)
+        self.assert_no_volume_or_mute_write()
+
+    def test_rearm_revalidates_device_incarnation_and_profile_after_lock(self):
+        original_sink, original_node, original_config = self.live_sink, self.live_node, self.live_config
+        alternatives = [
+            (None, original_node, original_config),
+            (sink(index=77), node(id=77, serial=77), original_config),
+            (sink(port='analog-output-other'), original_node, original_config),
+            (original_sink, node(owned=False), original_config),
+            (original_sink, original_node, dict(original_config, enabled=False)),
+            (original_sink, original_node, dict(original_config, target='alsa_output.other')),
+            (original_sink, original_node, dict(original_config, mixer_cards={
+                'alsa_card.usb-test': dict(self.managed, profile='/managed/new/profile.conf')})),
+        ]
+        for current_sink, current_node, config in alternatives:
+            with self.subTest(current_sink=current_sink, current_node=current_node, config=config):
+                self.live_sink, self.live_node, self.live_config = current_sink, current_node, config
+                self.guard.reset_mock()
+                self.assertFalse(self.rearm())
+                self.guard.rearm.assert_not_called()
+        self.assert_no_volume_or_mute_write()
+
+    def test_rearm_propagates_failure_without_altering_the_logical_level(self):
+        self.guard.rearm.return_value = False
+        self.assertFalse(self.rearm())
+        self.guard.rearm.assert_called_once()
+        self.assert_no_volume_or_mute_write()
+
+
+class MixerRefreshTrackerTests(unittest.TestCase):
+    def setUp(self):
+        self.tracker = native.MixerRefreshTracker()
+        self.sink = sink()
+        self.node = node()
+        self.record = self.make_record()
+
+    def make_record(self):
+        return {'id': self.node['id'], 'serial': native.serial(self.node),
+                'device_key': native_volume.device_key(self.sink)}
+
+    def due(self, now):
+        return self.tracker.due(self.sink, self.node, self.record, now)
+
+    def done(self, now, success=True):
+        self.tracker.done(self.sink, self.node, self.record, now, success)
+
+    def settle_initial(self, now=0.0):
+        self.due(now)
+        self.assertTrue(self.due(now + .13))
+        self.done(now + .13)
+
+    def test_initial_refresh_then_no_periodic_writes_when_level_is_unchanged(self):
+        self.settle_initial()
+        for now in (.14, .2, .4, 1.0, 10.0, 120.0):
+            with self.subTest(now=now):
+                self.assertFalse(self.due(now))
+
+    def test_exact_volume_changes_are_debounced_not_treated_as_a_second_delta(self):
+        self.settle_initial()
+        self.sink['volume']['front-left']['value'] += 1
+        self.assertFalse(self.due(1.0))
+        self.assertFalse(self.due(1.11))
+        self.assertTrue(self.due(1.13))
+        self.done(1.13)
+        self.assertFalse(self.due(1.14))
+        self.assertFalse(self.due(2.0))
+
+    def test_balance_and_mute_changes_also_schedule_one_refresh(self):
+        self.settle_initial()
+        self.sink['volume']['front-right']['value'] -= 1
+        self.assertFalse(self.due(1.0))
+        self.assertTrue(self.due(1.13))
+        self.done(1.13)
+        self.assertFalse(self.due(1.14))
+        self.sink['mute'] = True
+        self.assertFalse(self.due(2.0))
+        self.assertTrue(self.due(2.13))
+        self.done(2.13)
+        self.assertFalse(self.due(3.0))
+
+    def test_continuous_gesture_rearms_with_bounded_latency(self):
+        self.settle_initial()
+        for now in (1.00, 1.08, 1.16, 1.24, 1.32):
+            self.sink['volume']['front-left']['value'] += 1
+            self.assertFalse(self.due(now))
+        self.sink['volume']['front-left']['value'] += 1
+        self.assertTrue(self.due(1.41))
+        self.done(1.41)
+        self.assertFalse(self.due(1.42))
+
+    def test_failed_refresh_remains_pending_without_retry_every_poll(self):
+        self.due(0.0)
+        self.assertTrue(self.due(.13))
+        self.done(.13, False)
+        self.assertFalse(self.due(.14))
+        self.assertFalse(self.due(.2))
+        self.assertTrue(self.due(1.0))
+        self.done(1.0)
+        self.assertFalse(self.due(1.01))
+        self.assertFalse(self.due(2.0))
+
+    def test_two_failed_attempts_stop_until_new_volume_event(self):
+        self.assertFalse(self.due(0.0))
+        self.assertTrue(self.due(.13))
+        self.done(.13, False)
+        self.assertFalse(self.due(.52))
+        self.assertTrue(self.due(.54))
+        self.done(.54, False)
+        self.assertFalse(self.due(1.0))
+        self.assertFalse(self.due(10.0))
+        self.sink['volume']['front-left']['value'] += 1
+        self.assertFalse(self.due(11.0))
+        self.assertTrue(self.due(11.13))
+        self.done(11.13)
+        self.assertFalse(self.due(20.0))
+
+    def test_retain_drops_disconnected_and_old_port_trackers(self):
+        self.settle_initial()
+        name = self.sink['name']
+        self.tracker.retain({name: self.record}, {name: self.node})
+        self.assertFalse(self.due(.5))
+        self.tracker.retain({}, {})
+        self.assertFalse(self.due(1.0))
+        self.assertTrue(self.due(1.13))
+        self.done(1.13)
+        self.sink['active_port']['name'] = 'analog-output-other'
+        self.record = self.make_record()
+        self.tracker.retain({name: self.record}, {name: self.node})
+        self.settle_initial(2.0)
+        self.sink['active_port']['name'] = 'analog-output-speaker'
+        self.record = self.make_record()
+        self.tracker.retain({name: self.record}, {name: self.node})
+        self.assertFalse(self.due(3.0))
+        self.assertTrue(self.due(3.13))
+
+    def test_recreated_node_and_changed_port_get_fresh_refresh(self):
+        self.settle_initial()
+        self.node = node(id=77, serial=77)
+        self.record = self.make_record()
+        self.due(1.0)
+        self.assertTrue(self.due(1.13))
+        self.done(1.13)
+        self.assertFalse(self.due(1.2))
+        self.sink['active_port']['name'] = 'analog-output-other'
+        self.record = self.make_record()
+        self.due(2.0)
+        self.assertTrue(self.due(2.13))
+        self.done(2.13)
+        self.assertFalse(self.due(3.0))
 
 
 if __name__ == '__main__':

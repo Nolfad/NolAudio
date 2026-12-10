@@ -210,15 +210,25 @@ def validate_mixers(config):
   if not profile.is_file() or not profile.resolve().is_relative_to((b.APP/'mixer').resolve()):raise b.BridgeError('Perfil de áudio preparado ausente ou fora da instalação; operação cancelada: '+str(profile))
 
 
+def mixer_policy(config,name):
+ # Keep the already deployed compatibility choice unless the user requests
+ # the original unity/maximum behavior for this individual physical device.
+ policy=config.get('mixer_policies',{}).get(name,'reserve')
+ if policy not in ('reserve','unity'):raise ValueError('Modo do mixer físico inválido.')
+ return policy
+
+def mixer_current(config,name,managed):
+ return managed is not None and managed.get('revision')==MIXER_REVISION and managed.get('policy','reserve')==mixer_policy(config,name)
+
 def pending_mixers(config,items):
  """Include old managed cards, even though their software-volume flag is set."""
  known=config.get('mixer_cards',{})
- stale=any(item.get('revision')!=MIXER_REVISION for item in known.values())
+ stale=any(not mixer_current(config,name,item) for name,item in known.items())
  pending=[]
  for sink in candidates(items):
   if not sink['name'].startswith('alsa_output.'):continue
   name=sink.get('properties',{}).get('device.name');managed=known.get(name)
-  if 'HW_VOLUME_CTRL' in sink.get('flags',[]) or (managed is not None and managed.get('revision')!=MIXER_REVISION) or (not name and stale):
+  if 'HW_VOLUME_CTRL' in sink.get('flags',[]) or (managed is not None and not mixer_current(config,name,managed)) or (not name and stale):
    pending.append(sink['name'])
  return tuple(sorted(pending))
 
@@ -242,7 +252,8 @@ def prepare_mixers():
   if not name:raise b.BridgeError('A placa não informa um identificador estável.')
   if name in seen:continue
   seen.add(name);managed=known.get(name)
-  if managed is not None and managed.get('revision')==MIXER_REVISION:continue
+  if mixer_current(config,name,managed):continue
+  policy=mixer_policy(config,name);same_policy=managed is not None and managed.get('policy','reserve')==policy
   if managed is None and 'HW_VOLUME_CTRL' not in sink.get('flags',[]):continue
   # Probe, never write or guess a device's physical volume. If a card has
   # temporarily disappeared, retain its working profile and retry on reconnect.
@@ -250,8 +261,9 @@ def prepare_mixers():
   except OSError as exc:
    print('ALSA: '+str(exc),file=sys.stderr,flush=True);steps=None
   if managed is not None and steps is None:continue
-  if managed is not None and not steps:
+  if managed is not None and not steps and same_policy:
    known[name]=dict(managed,revision=MIXER_REVISION);continue
+  if steps is not None and policy=='unity':steps={key:raw+1 for key,raw in steps.items()}
   # The card currently reports OUR profile, not its original ACP profile.
   profile_name=managed['source'] if managed is not None else props.get('device.profile-set','default.conf')
   try:profile=native_mixer.find_profile(profile_name)
@@ -262,16 +274,16 @@ def prepare_mixers():
   # Use a fresh namespace for a migration; never overwrite the profile still
   # referenced by running devices. Rollback can restore the old rule verbatim.
   token=hashlib.sha256(name.encode()).hexdigest()[:16]
-  folder=b.APP/'mixer'/(token+f'-v{MIXER_REVISION}' if steps is not None else token)
+  folder=b.APP/'mixer'/(token+f'-v{MIXER_REVISION}'+('-unity' if policy=='unity' else '') if steps is not None else token)
   applied=set()
   try:prepared=native_mixer.prepare_profile(profile,folder,ACP_STOCK_PATHS,steps=steps,applied=applied)
   except FileNotFoundError as exc:
    if managed is None:raise
    print('Caminho ALSA original indisponível; mantendo o perfil atual: '+str(exc),file=sys.stderr,flush=True);continue
-  if managed is not None and not applied:
+  if managed is not None and not applied and same_policy:
    known[name]=dict(managed,revision=MIXER_REVISION);continue
   publish.append(prepared);changed_cards.add(name)
-  known[name]={'profile':str(prepared),'source':str(profile)}
+  known[name]={'profile':str(prepared),'source':str(profile),'policy':policy}
   if steps is not None:known[name]['revision']=MIXER_REVISION
  config['mixer_cards']=known
  rules=[{'matches':[{'device.name':name}],'actions':{'update-props':{'device.profile-set':item['profile']}}} for name,item in known.items()]
@@ -317,6 +329,19 @@ def prepare_mixers():
   raise
  finally:restore_levels(levels)
  return True
+
+def set_mixer_policy(name,policy):
+ if not isinstance(name,str) or not name.startswith('alsa_card.') or policy not in ('reserve','unity'):
+  raise ValueError('Modo do mixer físico inválido.')
+ previous=settings()
+ if name not in previous.get('mixer_cards',{}) and not any(s.get('properties',{}).get('device.name')==name for s in candidates(b.sinks())):
+  raise b.BridgeError('Dispositivo físico desconhecido.')
+ candidate=dict(previous,mixer_policies=dict(previous.get('mixer_policies',{}),**{name:policy}))
+ b.save(b.SETTINGS,candidate)
+ try:
+  if previous.get('enabled'):prepare_mixers()
+ except Exception:
+  b.save(b.SETTINGS,previous);raise
 
 def prepare_mixers_daemon():
  # UI commands and the installer hold this same exclusive lock. Do not race
@@ -376,13 +401,52 @@ def repair_mixer_drift(guard,sink,node,record,config):
     if confirmed and confirmed.get('index')==fresh.get('index') and native_volume.device_key(confirmed)==native_volume.device_key(fresh):
      b.run(['pactl','set-sink-mute',name,'0'])
 
+class MixerRefreshTracker:
+ """Coalesce wheel/slider changes before reprogramming a cached USB gain."""
+ def __init__(self):self.entries={}
+ @staticmethod
+ def key(sink,node,record):return (sink['name'],serial(node),native_volume.device_key(sink))
+ def due(self,sink,node,record,now):
+  key=self.key(sink,node,record)
+  signature=(tuple(raw_levels(sink)),sink['mute'])
+  item=self.entries.get(key)
+  if item is None:
+   self.entries[key]={'value':signature,'since':now,'last':now,'pending':True,'retry':0.,'attempts':0}
+   return False
+  if item['value']!=signature:
+   if not item['pending']:item['since']=now
+   item.update(value=signature,last=now,pending=True,retry=0.,attempts=0)
+  return item['pending'] and now>=item['retry'] and (now-item['last']>=.12 or now-item['since']>=.4)
+ def done(self,sink,node,record,now,success):
+  item=self.entries.get(self.key(sink,node,record))
+  if item is None:return
+  if success or item['attempts']>=1:item['pending']=False
+  else:item.update(attempts=item['attempts']+1,retry=now+.4)
+ def retain(self,owned,current):
+  for key in list(self.entries):
+   name,sn,device=key;record=owned.get(name);node=current.get(name)
+   if not record or not node or serial(node)!=sn or record.get('device_key')!=device:self.entries.pop(key,None)
+
+def rearm_mixer_volume(guard,sink,node,record,config):
+ """Resend fixed physical gain without changing the desktop's volume."""
+ managed=mixer_guard_profile(sink,node,record,config)
+ if not managed or sink.get('properties',{}).get('device.bus')!='usb':return False
+ name=sink['name']
+ with (b.STATE/'native.lock').open('a') as lock:
+  try:b.fcntl.flock(lock,b.fcntl.LOCK_EX|b.fcntl.LOCK_NB)
+  except BlockingIOError:return False
+  fresh=b.sink_by_name(name);current=nodes().get(name);latest=settings()
+  if not fresh or mixer_guard_profile(fresh,current,record,latest)!=managed:return False
+  if fresh.get('index')!=sink.get('index') or fresh.get('properties',{}).get('alsa.card')!=sink.get('properties',{}).get('alsa.card'):return False
+  return guard.rearm(fresh,managed)
+
 def daemon():
  stopping=False
  def stop(*_):
   nonlocal stopping;stopping=True
  signal.signal(signal.SIGTERM,stop);signal.signal(signal.SIGINT,stop)
  from native_mixer_guard import MixerGuard
- guard=MixerGuard()
+ guard=MixerGuard();refresh=MixerRefreshTracker()
  recover();owned={};last=None;last_owned=None;attempted=();retry_at=0;mixer_error='';levels=level_store();arrivals=native_volume.ArrivalTracker()
  try:
   while not stopping:
@@ -424,6 +488,7 @@ def daemon():
        except b.BridgeError:pass
        errors.append(str(e));continue
      owned[name]=dict(record,device_key=native_volume.device_key(sink));changed_ports.add(name)
+   refresh.retain(owned,current)
    # Restore only the fixed playback element of an active, owned route. The
    # multimedia key itself remains under the desktop's normal volume handling.
    for sink in items:
@@ -433,6 +498,16 @@ def daemon():
      if repair_mixer_drift(guard,sink,node,record,config):
       # Observe the corrected logical level on the next fresh snapshot.
       changed_ports.add(name)
+      continue
+     # USB audio drivers may serve a stale cached physical value when the
+     # receiver has its own volume state. Resend the known target once after
+     # a desktop volume adjustment; do not wait for an ALSA change event.
+     if mixer_guard_profile(sink,node,record,config) and sink.get('properties',{}).get('device.bus')=='usb':
+      now=time.monotonic()
+      if refresh.due(sink,node,record,now):
+       success=False
+       try:success=rearm_mixer_volume(guard,sink,node,record,config)
+       finally:refresh.done(sink,node,record,time.monotonic(),success)
     except (b.BridgeError,ValueError,OSError) as exc:errors.append('ALSA: '+str(exc))
    # Only save levels from already attached live nodes; never from a transient
    # startup snapshot or the teardown path in recover().
@@ -665,7 +740,7 @@ def install(source,preserve_enabled=False,scheduled=False):
   paths=f'{b.HOME_DIR}/.ladspa:/usr/lib64/ladspa:/usr/lib/ladspa:/usr/lib/x86_64-linux-gnu'
   b.atomic(DROPIN,'# Managed by Open Audio Bridge native\n[Service]\nEnvironment="LADSPA_PATH='+paths+'"\n')
   selected=before.get('target','default') if is_native or managed_legacy else 'default'
-  config={'routing':'native','target':selected,'curve':before.get('curve','boost'),'enabled':False,'autostart':before.get('autostart',True),'volume_curve_version':3,'mixer_cards':before.get('mixer_cards',{}) if is_native else {},'sound':sound.normalize(before.get('sound'))}
+  config={'routing':'native','target':selected,'curve':before.get('curve','boost'),'enabled':False,'autostart':before.get('autostart',True),'volume_curve_version':3,'mixer_cards':before.get('mixer_cards',{}) if is_native else {},'mixer_policies':before.get('mixer_policies',{}) if is_native else {},'sound':sound.normalize(before.get('sound'))}
   b.save(b.SETTINGS,config)
   executable=json.dumps(sys.executable);backend=json.dumps(str(b.APP/'native.py').replace('%','%%'))
   b.atomic(b.SERVICE,'[Unit]\nDescription=Open Audio Bridge native DSP\nAfter=pipewire.service pipewire-pulse.service wireplumber.service\nRequires=pipewire.service\n\n[Service]\nType=simple\nExecStart='+executable+' '+backend+' daemon\nExecStopPost='+executable+' '+backend+' recover\nRestart=on-failure\nRestartSec=1\nTimeoutStopSec=10\n\n[Install]\nWantedBy=default.target\n')
@@ -728,7 +803,7 @@ def install(source,preserve_enabled=False,scheduled=False):
  finally:shutil.rmtree(stage,ignore_errors=True)
 
 def main():
- p=argparse.ArgumentParser();p.add_argument('command',choices=['install','install-update','update','update-auto','update-notify','set-startup','resume','enable','disable','uninstall','status','set-device','set-curve','set-sound','volume','mute','daemon','recover']);p.add_argument('value',nargs='?');a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('command',choices=['install','install-update','update','update-auto','update-notify','set-startup','resume','enable','disable','uninstall','status','set-device','set-curve','set-sound','set-mixer-policy','volume','mute','daemon','recover']);p.add_argument('value',nargs='?');a=p.parse_args()
  try:
   if a.command=='status':print(json.dumps(status(),ensure_ascii=False));return
   if a.command=='update':print(json.dumps(updater.check_apply(manual=True),ensure_ascii=False));return
@@ -749,6 +824,10 @@ def main():
    elif a.command=='set-device':configure('target',a.value)
    elif a.command=='set-curve':configure('curve',a.value)
    elif a.command=='set-sound':configure('sound',json.loads(a.value))
+   elif a.command=='set-mixer-policy':
+    request=json.loads(a.value)
+    if not isinstance(request,dict) or set(request)!= {'device','policy'}:raise ValueError('Modo do mixer físico inválido.')
+    set_mixer_policy(request['device'],request['policy'])
    elif a.command=='volume':set_volume(a.value)
    elif a.command=='mute':set_mute(a.value=='1')
    else:globals()[a.command]()

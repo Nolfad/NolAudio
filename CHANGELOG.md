@@ -1,3 +1,9 @@
+# 1.2.2 — 10/12/2026
+
+- Permite preservar a política de volume físico por dispositivo: nível original de unidade ou reserva de compatibilidade para controles que precisam de um passo livre. A seleção é persistente e não migra os perfis das outras placas.
+- A proteção contra divergência do mixer respeita o alvo real de cada perfil, inclusive o nível original de 100% quando a escala ALSA termina abaixo de 0 dB.
+- Corrige também receptores USB cujo nível interno diverge do valor armazenado no cache do ALSA: após um ajuste de volume, reenvia o nível físico por meio de um único passo inferior seguro e restauração imediata, sem gerar eventos de volume nem alterar o nível lógico. Ajustes sucessivos são agrupados; o programa não reenvia continuamente quando o volume está parado.
+
 # 1.2.1 — 10/12/2026
 
 - Corrige divergência entre volume lógico e controles físicos ALSA reservados em dispositivos USB que também apresentam teclas multimídia de volume. O nível físico do caminho de reprodução ativo é restabelecido somente quando muda; os comandos de volume continuam com o desktop.

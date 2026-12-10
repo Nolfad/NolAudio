@@ -3,10 +3,10 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, call
 
 import native_mixer
-from native_mixer_guard import MixerGuard, MixerReading
+from native_mixer_guard import MixerGuard, MixerReading, _AlsaMixer
 
 
 class MixerGuardTests(unittest.TestCase):
@@ -156,6 +156,132 @@ class MixerGuardTests(unittest.TestCase):
         self.assertEqual(self.guard.inspect(self.sink, self.managed), [])
         self.readings[('PCM',0)] = MixerReading(59, (40,45), (-2400,-1900), -500)
         self.assertEqual(self.guard.inspect(self.sink, self.managed), [])
+
+    def unity_path(self):
+        common = next((self.profile.parent.parent/'paths').glob('*common.conf'))
+        common.write_text(common.read_text().replace('volume = 60', 'volume = 61'))
+        self.readings[('PCM',0)] = MixerReading(60, (40,45), (-2400,-1900), -400, -300)
+
+    def test_only_explicit_unity_policy_repairs_verified_numeric_high(self):
+        self.unity_path()
+        self.assertEqual(self.guard.inspect(self.sink, self.managed), [])
+        self.managed['policy'] = 'unity'
+        drift = self.guard.inspect(self.sink, self.managed)
+        self.assertEqual([(d.key, d.target, d.values, d.jump_db) for d in drift],
+                         [(('PCM',0),61,(40,45),21.0)])
+        self.assertTrue(self.guard.repair(self.sink, self.managed, drift))
+        self.backend.write_if.assert_called_once_with(('PCM',0),(40,45),61)
+
+    def test_unity_drift_requires_current_policy_and_valid_unity_db(self):
+        self.unity_path()
+        self.managed['policy'] = 'unity'
+        drift = self.guard.inspect(self.sink, self.managed)
+        self.managed.pop('policy')
+        self.assertFalse(self.guard.repair(self.sink,self.managed,drift))
+        self.managed['policy'] = 'unity'
+        self.readings[('PCM',0)] = MixerReading(60,(40,45),(-2400,-1900),-400)
+        self.assertEqual(self.guard.inspect(self.sink,self.managed), [])
+        self.backend.write_if.assert_not_called()
+
+    def test_unity_policy_never_repairs_a_reserved_step_or_already_full_channel(self):
+        self.managed['policy']='unity'
+        self.assertEqual(self.guard.inspect(self.sink,self.managed), [])
+        self.unity_path()
+        self.readings[('PCM',0)] = MixerReading(60,(61,61),(-300,-300),-400,-300)
+        self.assertEqual(self.guard.inspect(self.sink,self.managed), [])
+        self.backend.write_if.assert_not_called()
+
+    def test_backend_accepts_only_observed_reserved_or_validated_unity_raw(self):
+        mixer=object.__new__(_AlsaMixer)
+        mixer.lib=Mock()
+        mixer.lib.snd_mixer_selem_set_playback_volume_all.return_value=0
+        key=('PCM',0)
+        mixer._elements=Mock(return_value={key:(9,MixerReading(60,(40,45),(-2400,-1900),-400,-300))})
+        self.assertFalse(mixer.write_if(key,(40,45),62))
+        self.assertFalse(mixer.write_if(key,(41,45),61))
+        mixer.lib.snd_mixer_selem_set_playback_volume_all.assert_not_called()
+        self.assertTrue(mixer.write_if(key,(40,45),61))
+        mixer.lib.snd_mixer_selem_set_playback_volume_all.assert_called_once_with(9,61)
+        mixer.lib.snd_mixer_selem_set_playback_volume_all.reset_mock()
+        mixer._elements.return_value={key:(9,MixerReading(60,(40,45),(-2400,-1900),-400))}
+        self.assertFalse(mixer.write_if(key,(40,45),61))
+        mixer.lib.snd_mixer_selem_set_playback_volume_all.assert_not_called()
+
+    def test_rearm_healthy_cached_unity_pulses_only_active_verified_control(self):
+        self.unity_path()
+        self.managed['policy']='unity'
+        self.readings[('PCM',0)] = MixerReading(60,(61,61),(-300,-300),-400,-300)
+        self.backend.rearm_if.return_value=True
+        self.assertEqual(self.guard.inspect(self.sink,self.managed), [])
+        self.assertTrue(self.guard.rearm(self.sink,self.managed))
+        self.backend.rearm_if.assert_called_once_with(('PCM',0),61)
+        self.backend.write_if.assert_not_called()
+        self.factory.assert_called_once_with('1')
+
+    def test_rearm_cached_reserve_and_refuse_devices_with_raw_drift(self):
+        self.backend.rearm_if.return_value=True
+        self.assertFalse(self.guard.rearm(self.sink,self.managed))
+        self.backend.rearm_if.assert_not_called()
+        self.readings.pop(('Master',0))
+        self.readings[('PCM',0)] = MixerReading(60,(60,60),(-400,-400),-400,-300)
+        self.assertTrue(self.guard.rearm(self.sink,self.managed))
+        self.backend.rearm_if.assert_called_once_with(('PCM',0),60)
+
+    def test_rearm_refuses_changed_identity_or_route(self):
+        self.unity_path()
+        self.managed['policy']='unity'
+        self.readings[('PCM',0)] = MixerReading(60,(61,61),(-300,-300),-400,-300)
+        context=self.guard._context(self.sink,self.managed)
+        with patch.object(self.guard,'_context',side_effect=[context,None]):
+            self.assertFalse(self.guard.rearm(self.sink,self.managed))
+        self.backend.rearm_if.assert_not_called()
+
+    def fake_rearm_mixer(self,target):
+        mixer=object.__new__(_AlsaMixer)
+        mixer.lib=Mock()
+        lib=mixer.lib
+        key=('PCM',0)
+        db=-300 if target==61 else -400
+        mixer._elements=Mock(return_value={key:(9,MixerReading(60,(target,target),(db,db),-400,-300))})
+        def volume_range(element,low,high):
+            low._obj.value=0
+            high._obj.value=61
+            return 0
+        def volume_db(element,raw,result):
+            result._obj.value=(-6400+raw*100)
+            return 0
+        lib.snd_mixer_selem_get_playback_volume_range.side_effect=volume_range
+        lib.snd_mixer_selem_ask_playback_vol_dB.side_effect=volume_db
+        lib.snd_mixer_selem_set_playback_volume_all.return_value=0
+        return mixer,key
+
+    def test_backend_rearm_writes_only_safe_lower_then_exact_target(self):
+        for target in (60,61):
+            mixer,key=self.fake_rearm_mixer(target)
+            self.assertTrue(mixer.rearm_if(key,target))
+            self.assertEqual(mixer.lib.snd_mixer_selem_set_playback_volume_all.call_args_list,
+                             [call(9,target-1),call(9,target)])
+
+    def test_backend_rearm_refuses_raw_mismatch_and_coarse_or_mute_neighbor(self):
+        for db in (-1000,-9999999):
+            mixer,key=self.fake_rearm_mixer(60)
+            def neighbor_db(element,raw,result):
+                result._obj.value=db
+                return 0
+            mixer.lib.snd_mixer_selem_ask_playback_vol_dB.side_effect=neighbor_db
+            self.assertFalse(mixer.rearm_if(key,60))
+            mixer.lib.snd_mixer_selem_set_playback_volume_all.assert_not_called()
+        mixer,key=self.fake_rearm_mixer(60)
+        self.assertFalse(mixer.rearm_if(key,61)) # cached value does not match
+        mixer.lib.snd_mixer_selem_set_playback_volume_all.assert_not_called()
+
+    def test_backend_rearm_attempts_restore_even_if_lower_write_failed(self):
+        mixer,key=self.fake_rearm_mixer(61)
+        setter=mixer.lib.snd_mixer_selem_set_playback_volume_all
+        setter.side_effect=[-5,0]
+        with self.assertRaises(OSError):
+            mixer.rearm_if(key,61)
+        self.assertEqual(setter.call_args_list,[call(9,60),call(9,61)])
 
     def test_alien_include_is_not_followed(self):
         conf = self.profile.parent.parent/'paths'/(self.primary+'.conf')

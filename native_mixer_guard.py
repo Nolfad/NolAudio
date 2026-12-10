@@ -24,6 +24,18 @@ class MixerReading:
     values: tuple[int, ...]
     db: tuple[int, ...]
     reserved_db: int
+    # Exact hardware maximum, only present when ALSA's +1 rounding for 0dB
+    # actually selects that raw step (and it has a valid dB mapping).
+    unity_db: int | None = None
+
+    def target_db(self, target, unity_policy):
+        if unity_policy:
+            if target == self.reserved + 1 and self.unity_db is not None:
+                if self.unity_db > -9999999 and 0 <= self.unity_db-self.reserved_db <= 300:
+                    return self.unity_db
+        elif target == self.reserved:
+            return self.reserved_db
+        return None
 
 
 @dataclass(frozen=True)
@@ -211,7 +223,8 @@ def _route_targets(sink, managed):
             return None
         props = sink['properties']
         route = (sink['name'], sink.get('index'), props.get('object.serial'),
-                 str(profile), mapping, selected, tuple(sorted(targets.items())))
+                 str(profile), mapping, selected, tuple(sorted(targets.items())),
+                 managed.get('policy') == 'unity')
         return route, targets
     except (KeyError, TypeError, ValueError, OSError):
         return None
@@ -302,7 +315,7 @@ class _AlsaMixer:
             db.append(level.value)
         if not values:
             return None
-        return MixerReading(reserved, tuple(values), tuple(db), reserved_db.value)
+        return MixerReading(reserved, tuple(values), tuple(db), reserved_db.value, unity_db.value)
 
     def _elements(self):
         if not self.handle:
@@ -334,10 +347,46 @@ class _AlsaMixer:
         if pair is None:
             return False
         element, reading = pair
-        if reading.values != expected_values or reading.reserved != target:
+        if (reading.values != expected_values or
+                (reading.target_db(target, False) is None and
+                 reading.target_db(target, True) is None)):
             return False
         self._check(self.lib.snd_mixer_selem_set_playback_volume_all(element, target),
                     'restore fixed playback volume')
+        return True
+
+    def rearm_if(self, key, target):
+        """Force a cached-at-target hardware element to refresh its real value."""
+        pair = self._elements().get(key)
+        if pair is None:
+            return False
+        element, reading = pair
+        target_db = reading.target_db(target, False)
+        if target_db is None:
+            target_db = reading.target_db(target, True)
+        # A reported drift goes through normal repair, not the two-write pulse.
+        if (target_db is None or not reading.values or
+                any(v != target for v in reading.values)):
+            return False
+        lib = self.lib
+        low, high, lower_db = ctypes.c_long(), ctypes.c_long(), ctypes.c_long()
+        lower = target - 1
+        if (lib.snd_mixer_selem_get_playback_volume_range(element, ctypes.byref(low), ctypes.byref(high)) < 0 or
+                not 0 <= low.value <= lower < target <= high.value or
+                lib.snd_mixer_selem_ask_playback_vol_dB(element, lower, ctypes.byref(lower_db)) < 0 or
+                lower_db.value <= -9999999 or
+                not 0 <= target_db-lower_db.value <= 300):
+            return False
+        # USB ALSA controls can cache a value that differs from a device's
+        # internal gain. Rewriting the same raw value may be optimized away.
+        # An adjacent safe LOWER step forces a transport write. Immediately
+        # restore the prepared value, even if the first write partly failed.
+        try:
+            self._check(lib.snd_mixer_selem_set_playback_volume_all(element, lower),
+                        'rearm fixed playback volume')
+        finally:
+            self._check(lib.snd_mixer_selem_set_playback_volume_all(element, target),
+                        'restore fixed playback volume after rearm')
         return True
 
     def close(self):
@@ -388,12 +437,15 @@ class MixerGuard:
         drifts = []
         for key, target in sorted(targets.items()):
             reading = readings.get(key)
-            if (reading is None or reading.reserved != target or not reading.values or
+            if (reading is None or not reading.values or
                     all(v == target for v in reading.values) or
                     len(reading.db) != len(reading.values) or
                     any(db <= -9999999 for db in reading.db)):
                 continue
-            jump_db = max(0., max((reading.reserved_db-db)/100. for db in reading.db))
+            target_db = reading.target_db(target, route[-1])
+            if target_db is None:
+                continue
+            jump_db = max(0., max((target_db-db)/100. for db in reading.db))
             drifts.append(MixerDrift(key, target, reading.values, jump_db, identity, route))
         return drifts
 
@@ -432,6 +484,58 @@ class MixerGuard:
                         self._discard(identity)
                         return False
                     if not backend.write_if(item.key, item.values, item.target):
+                        return False
+                return True
+            except OSError:
+                self._discard(identity)
+                return False
+
+    @staticmethod
+    def _healthy_targets(backend, route, targets):
+        readings = backend.snapshot()
+        selected = []
+        for key, target in sorted(targets.items()):
+            reading = readings.get(key)
+            if reading is None:
+                continue
+            target_db = reading.target_db(target, route[-1])
+            if target_db is None:
+                continue
+            if (not reading.values or len(reading.values) != len(reading.db) or
+                    any(value != target for value in reading.values) or
+                    any(db != target_db for db in reading.db)):
+                # Do not pulse any element of a device with visible drift.
+                return None
+            selected.append((key, target))
+        return selected
+
+    def rearm(self, sink, managed):
+        """For verified fixed paths only, refresh hidden hardware gain drift.
+
+        The caller debounces real logical-volume changes and handles listening
+        safety. This method reads no key data and never moves the logical volume.
+        """
+        with self._lock:
+            context = self._context(sink, managed)
+            if context is None:
+                return False
+            identity, route, targets = context
+            try:
+                if identity not in self._handles:
+                    self._handles[identity] = self._factory(identity[0])
+                backend = self._handles[identity]
+                selected = self._healthy_targets(backend, route, targets)
+                if not selected:
+                    return False
+                for key, target in selected:
+                    # Revalidate immediately before touching hardware. The
+                    # backend also refreshes ALSA events and checks the exact
+                    # current raw value and safe neighbouring dB step.
+                    if self._context(sink, managed) != context:
+                        return False
+                    if self._healthy_targets(backend, route, targets) != selected:
+                        return False
+                    if not backend.rearm_if(key, target):
                         return False
                 return True
             except OSError:

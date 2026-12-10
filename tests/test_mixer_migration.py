@@ -150,6 +150,129 @@ class MixerMigrationTests(unittest.TestCase):
         native.prepare_mixers()
         self.assertFalse(native.pending_mixers(native.settings(), self.sinks))
 
+    def test_per_card_unity_policy_migrates_current_reserve_without_touching_other_cards(self):
+        # The existing reserved-step profile is already at the current revision.
+        self.assertTrue(native.prepare_mixers())
+        config = native.settings()
+        initial = config['mixer_cards'][self.name].copy()
+        reserved = Path(initial['profile'])
+        self.card['properties']['device.profile-set'] = str(reserved)
+        self.assertIn('volume = 99', next(iter(native_mixer.prepared_paths(reserved).values())).read_text())
+
+        # Another connected, correctly prepared device must retain its reserve.
+        other = 'alsa_card.usb-other'
+        other_profile = native_mixer.prepare_profile(
+            self.source, self.app / 'mixer' / 'other', self.paths,
+            steps={('Speaker', 0): 79})
+        other_record = {'profile': str(other_profile), 'source': str(self.source),
+                        'revision': native.MIXER_REVISION, 'policy': 'reserve'}
+        config['mixer_cards'][other] = other_record
+        self.sinks.append(dict(self.sink, name='alsa_output.usb-other.stereo',
+                               properties={'device.name': other, 'device.id': '43'}))
+        self.cards.append({'name': other, 'properties': {
+            'device.name': other, 'object.id': '43', 'api.alsa.card': '8',
+            'device.profile-set': str(other_profile)}})
+        # Start from the exact currently applied rule for both managed devices.
+        rules = [{'matches': [{'device.name': name}],
+                  'actions': {'update-props': {'device.profile-set': item['profile']}}}
+                 for name, item in config['mixer_cards'].items()]
+        native.b.atomic(native.RULE, native.MARKER + '\nmonitor.alsa.rules = ' +
+                        json.dumps(rules, indent=2) + '\n')
+        self.probe.reset_mock()
+        self.restart.reset_mock()
+        self.restore.reset_mock()
+        old_files = {p: p.read_bytes() for p in (self.app / 'mixer').rglob('*') if p.is_file()}
+        stock_files = {p: p.read_bytes() for p in self.stock.rglob('*') if p.is_file()}
+
+        # Selection uses the persistent PipeWire card name, not the ALSA card
+        # index, and is explicit only for this one device.
+        config['mixer_policies'] = {self.name: 'unity'}
+        native.b.save(native.b.SETTINGS, config)
+        self.assertEqual(native.pending_mixers(config, self.sinks), (self.sink['name'],))
+        self.assertTrue(native.prepare_mixers())
+        updated = native.settings()
+        record = updated['mixer_cards'][self.name]
+        unity_profile = Path(record['profile'])
+        self.assertEqual(record['policy'], 'unity')
+        self.assertEqual(updated['mixer_policies'], {self.name: 'unity'})
+        self.assertEqual(record['source'], str(self.source))
+        self.assertNotEqual(unity_profile, reserved)
+        self.assertIn('volume = 100', next(iter(native_mixer.prepared_paths(unity_profile).values())).read_text())
+        self.assertIn('paths-input = mic', unity_profile.read_text())
+        self.assertEqual(updated['mixer_cards'][other], other_record)
+        self.assertEqual(old_files, {p: p.read_bytes() for p in old_files})
+        self.assertEqual(stock_files, {p: p.read_bytes() for p in stock_files})
+        self.probe.assert_called_once_with('7')
+        self.restart.assert_called_once_with(self.levels)
+        self.restore.assert_called_once_with(self.levels)
+        self.assertEqual(native.pending_mixers(updated, self.sinks), ())
+        self.assertFalse(native.prepare_mixers())
+        self.probe.assert_called_once()
+        self.restart.assert_called_once()
+
+        # Switching back to the compatibility policy must restore the reserved
+        # raw step, not write a global percentage or overwrite the active file.
+        self.card['properties']['device.profile-set'] = str(unity_profile)
+        unity_files = {p: p.read_bytes() for p in native_mixer.prepared_paths(unity_profile).values()}
+        self.probe.reset_mock()
+        self.restart.reset_mock()
+        self.restore.reset_mock()
+        updated['mixer_policies'][self.name] = 'reserve'
+        native.b.save(native.b.SETTINGS, updated)
+        self.assertEqual(native.pending_mixers(updated, self.sinks), (self.sink['name'],))
+        self.assertTrue(native.prepare_mixers())
+        reverted = native.settings()
+        reserve_record = reverted['mixer_cards'][self.name]
+        self.assertEqual(reserve_record['policy'], 'reserve')
+        self.assertNotEqual(Path(reserve_record['profile']), unity_profile)
+        self.assertIn('volume = 99', next(iter(native_mixer.prepared_paths(
+            Path(reserve_record['profile'])).values())).read_text())
+        self.assertEqual(reverted['mixer_cards'][other], other_record)
+        self.assertEqual(unity_files, {p: p.read_bytes() for p in unity_files})
+        self.assertEqual(stock_files, {p: p.read_bytes() for p in stock_files})
+        self.assertFalse(native.prepare_mixers())
+        self.probe.assert_called_once_with('7')
+        self.restart.assert_called_once_with(self.levels)
+
+    def test_pending_per_card_policy_is_deferred_while_device_disconnected(self):
+        self.assertTrue(native.prepare_mixers())
+        config = native.settings()
+        config['mixer_policies'] = {self.name: 'unity'}
+        native.b.save(native.b.SETTINGS, config)
+        self.sinks = []
+        self.cards = []
+        self.probe.reset_mock()
+        self.restart.reset_mock()
+        self.assertFalse(native.prepare_mixers())
+        self.assertEqual(native.settings(), config)
+        self.probe.assert_not_called()
+        self.restart.assert_not_called()
+        self.sinks = [self.sink]
+        self.cards = [self.card]
+        self.assertEqual(native.pending_mixers(config, self.sinks), (self.sink['name'],))
+        self.assertTrue(native.prepare_mixers())
+
+    def test_selecting_mixer_policy_rolls_back_preference_if_new_profile_fails(self):
+        self.assertTrue(native.prepare_mixers())
+        before = native.settings()
+        old_rule = native.RULE.read_bytes()
+        old_files = {p: p.read_bytes() for p in (self.app / 'mixer').rglob('*') if p.is_file()}
+        self.restart.side_effect = [native.b.BridgeError('cannot restart'), None]
+        with self.assertRaisesRegex(native.b.BridgeError, 'cannot restart'):
+            native.set_mixer_policy(self.name, 'unity')
+        self.assertEqual(native.settings(), before)
+        self.assertEqual(native.RULE.read_bytes(), old_rule)
+        self.assertEqual(old_files, {p: p.read_bytes() for p in old_files})
+
+    def test_selecting_policy_rejects_invalid_or_unknown_card_without_changing_preferences(self):
+        with self.assertRaises(ValueError):
+            native.set_mixer_policy(self.name, 'arbitrary')
+        with self.assertRaises(native.b.BridgeError):
+            native.set_mixer_policy('alsa_card.not-managed', 'unity')
+        self.assertEqual(native.settings(), self.config)
+        self.probe.assert_not_called()
+        self.restart.assert_not_called()
+
     def test_daemon_defers_migration_while_an_update_or_ui_command_owns_lock(self):
         with patch.object(native.b, 'STATE', self.root), patch.object(native, 'prepare_mixers') as prepare:
             with (self.root / 'native.lock').open('a') as held:
