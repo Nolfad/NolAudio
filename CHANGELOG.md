@@ -1,4 +1,4 @@
-# 1.2.4 — 28/12/2026
+# 1.2.4 — 29/12/2026
 
 - O processamento volta sozinho depois de ligar o computador, sem abrir a janela: se o som não estiver pronto, o serviço continua tentando sem limite, a cada 2 segundos nas dez primeiras vezes e depois com pausas que dobram até 2 minutos. Ele não é mais desligado quando a saída demora. Abrir a janela faz uma nova tentativa na hora.
 - A saída escolhida, como um HDMI, é lembrada enquanto está desconectada. Se ela demorar a aparecer, o som sai pela saída disponível e volta para a escolhida quando ela surgir, em vez de ficar na provisória. Reinícios do controle de áudio e atualizações do aplicativo também preservam essa escolha.
