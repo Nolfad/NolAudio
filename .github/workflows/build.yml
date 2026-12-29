@@ -42,6 +42,13 @@ jobs:
           PY
       - name: Compilar, testar e gerar instalador
         run: /usr/bin/python3 tools/build.py
+      - name: Testar a saída ao ligar com PipeWire 1.0 e WirePlumber 0.4
+        env:
+          OAB_PRIVATE_PIPEWIRE: '1'
+        run: |
+          sudo apt-get install --no-install-recommends -y pipewire pipewire-pulse wireplumber pulseaudio-utils
+          pipewire --version; wireplumber --version
+          /usr/bin/python3 tests/test_startup_output.py -v
       - name: Disponibilizar instalador e checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

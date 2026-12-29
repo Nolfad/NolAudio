@@ -78,6 +78,7 @@ class HotUpgradeTests(unittest.TestCase):
    for value,channel in zip(args[3:],self.sink['volume'].values()):channel['value']=int(value)
   elif args[:2]==['pactl','set-sink-mute']:self.sink['mute']=args[3]=='1'
   elif args[:2]==['pactl','set-default-sink']:self.default=args[2]
+  elif args[0]=='pw-metadata':pass
   else:raise AssertionError(args)
   return subprocess.CompletedProcess(args,code,stdout=output,stderr='')
 

@@ -1,4 +1,4 @@
-# NolAudio 1.2.3
+# NolAudio 1.2.4
 
 *Anteriormente Open Audio Bridge.*
 

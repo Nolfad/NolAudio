@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small KDE-friendly control panel. Audio continues when its window closes."""
-import json,sys
+import json,sys,time
 import updater
 import sound
 import meter_ui
@@ -226,11 +226,17 @@ class Window(W.QMainWindow):
   self.settings_page=W.QWidget();layout=W.QVBoxLayout(self.settings_page);layout.setSpacing(16)
   self.startup=W.QCheckBox('Iniciar com o sistema');self.startup.setChecked(True);layout.addWidget(self.startup)
   note=W.QLabel('Inicia o ícone na bandeja ao entrar na sua conta e retoma o processamento se ele estiver ativado. Desmarcar vale para a próxima sessão e não interrompe o áudio atual. Você pode abrir o programa pelo menu quando quiser.');note.setWordWrap(True);layout.addWidget(note)
+  self.save_log=W.QPushButton('Salvar log…');layout.addWidget(self.save_log)
+  log_note=W.QLabel('Se algo der errado, salve o log e envie o arquivo para quem vai ajudar. Ele mostra as saídas de som, os ajustes e o que o NolAudio fez. Nada é enviado automaticamente.');log_note.setWordWrap(True);layout.addWidget(log_note)
   layout.addStretch()
   remove_note=W.QLabel('Desinstalar remove o NolAudio da sua conta e restaura a configuração de áudio anterior.');remove_note.setWordWrap(True);layout.addWidget(remove_note)
   self.remove=W.QPushButton('Desinstalar');layout.addWidget(self.remove)
   self.tabs.addTab(self.settings_page,'Configurações')
   self.startup.toggled.connect(lambda enabled:self.execute('set-startup','1' if enabled else '0'))
+  self.save_log.clicked.connect(self.choose_log)
+ def choose_log(self):
+  path,_=W.QFileDialog.getSaveFileName(self,'Salvar log',str(Path.home()/time.strftime('nolaudio-log-%Y-%m-%d.txt')),'Texto (*.txt)')
+  if path:self.execute('save-log',path)
  def build_updates(self):
   page=W.QWidget();self.updates_page=page;layout=W.QVBoxLayout(page);layout.setSpacing(16)
   self.update_version=W.QLabel('Interface em execução: '+VERSION);layout.addWidget(self.update_version)
@@ -372,7 +378,7 @@ class Window(W.QMainWindow):
   W.QApplication.instance().quit()
  def show_window(self):self.showNormal();self.raise_();self.activateWindow()
  def controls(self,enabled):
-  for x in [self.device,self.curve,self.mute,self.toggle,self.remove,self.update_auto,self.update_notify,self.update_button,self.startup]:x.setEnabled(enabled)
+  for x in [self.device,self.curve,self.mute,self.toggle,self.remove,self.update_auto,self.update_notify,self.update_button,self.startup,self.save_log]:x.setEnabled(enabled)
   self.slider.setEnabled(enabled or (self.busy and self.pending_command=='volume'))
   for x in [self.line_device,self.line_output,self.line_enabled,self.line_mute]:x.setEnabled(enabled and self.line_available)
   for x in (self.line_slider,self.line_gain):x.setEnabled(self.line_available and (enabled or (self.busy and self.line_editable())))
@@ -410,6 +416,7 @@ class Window(W.QMainWindow):
   if self.pending_command=='volume':self.volume_revision+=1
   if self.pending_command=='set-line-monitor':self.line_revision+=1
   if code:W.QMessageBox.warning(self,'Não foi possível aplicar',error.strip() or 'Confira se o dispositivo de áudio está conectado.')
+  elif self.pending_command=='save-log':W.QMessageBox.information(self,'Log salvo','O log foi salvo. Agora é só enviar o arquivo.')
   elif self.pending_command=='uninstall':W.QMessageBox.information(self,'Desinstalado','A configuração anterior foi restaurada.');W.QApplication.instance().quit();return
   if self.queue:
    command,value=self.queue.pop(0);self.execute(command,value)
@@ -482,7 +489,7 @@ def main():
    client=server.nextPendingConnection();buffer=bytearray()
    def handle():
     buffer.extend(bytes(client.readAll()))
-    if buffer==b'show':window.show_window();client.disconnectFromServer();return
+    if buffer==b'show':window.show_window();window.execute('resume');client.disconnectFromServer();return
     if b'\n' not in buffer and len(buffer)<100:return
     try:
      prefix,version,auto=bytes(buffer).decode('ascii').strip().split(':')

@@ -6,6 +6,7 @@ import bridge as b
 import sound
 import updater
 import audio_routes
+import support_log
 import native_volume
 from pulse_events import PulseEvents
 
@@ -45,7 +46,7 @@ def set_startup(enabled):
   raise
 
 def resume():
- if BASE.exists() and settings().get('enabled',False) and b.run(['systemctl','--user','is-active','open-audio-bridge'],check=False).returncode:enable()
+ if BASE.exists() and settings().get('enabled',False):b.start_service()
 
 def finish_install(before,running,preserve_enabled):
  desired=before.get('enabled',True) if preserve_enabled else True
@@ -214,11 +215,13 @@ def wait_policy_devices(levels):
   time.sleep(.1)
 
 def restart_policy(levels):
- default=b.default_sink();routes=audio_routes.snapshot()
+ # Guarda a escolha da pessoa, não a saída provisória usada enquanto ela está desconectada.
+ default=b.chosen_sink();routes=audio_routes.snapshot()
+ support_log.event(f'reiniciando o controle de áudio; {support_log.audio()}')
  b.run(['systemctl','--user','restart','wireplumber'],timeout=20)
  wait_policy_devices(levels)
  restore_levels(levels)
- if b.sink_by_name(default):b.run(['pactl','set-default-sink',default])
+ b.choose_sink(default)
  audio_routes.restore(routes)
 
 def restart_audio_server(levels):
@@ -486,6 +489,7 @@ def daemon():
  signal.signal(signal.SIGTERM,stop);signal.signal(signal.SIGINT,stop)
  from native_mixer_guard import MixerGuard
  guard=MixerGuard();refresh=MixerRefreshTracker();events=PulseEvents();snapshots=NativeSnapshots(events)
+ support_log.event(f'NolAudio {b.VERSION} iniciou; {support_log.audio()}')
  recover();owned={};last=None;last_owned=None;attempted=();retry_at=0;mixer_error='';levels=level_store();arrivals=native_volume.ArrivalTracker()
  pending=False;deferred_mixer=False
  try:
@@ -585,7 +589,9 @@ def daemon():
       owned.pop(name,None)
    if owned!=last_owned:b.save(OWNED,owned);last_owned=dict(owned)
    result={'ready':not pending,'pid':os.getpid(),'attached':sorted(owned),'error':'\n'.join(errors)}
-   if result!=last:b.save(READY,result);last=result
+   if result!=last:
+    b.save(READY,result);last=result
+    support_log.event(f"processando: {', '.join(sorted(owned)) or 'nada'}; {support_log.audio()}"+(f"; erro: {result['error']}" if errors else ''))
    time.sleep(.2)
  finally:
   try:events.close()
@@ -759,7 +765,7 @@ def install(source,preserve_enabled=False,scheduled=False):
  snap=b.snapshot(files);b.save(backup/'files.json',snap)
  legacy_sink=b.sink_by_name(b.SINK)
  streams=[x['index'] for x in json.loads(b.run(['pactl','-f','json','list','sink-inputs']).stdout) if legacy_sink and x['sink']==legacy_sink['index']]
- levels=level_snapshot();default=b.default_sink();running=b.run(['systemctl','--user','is-active','open-audio-bridge'],check=False).returncode==0
+ levels=level_snapshot();default=b.chosen_sink();running=b.run(['systemctl','--user','is-active','open-audio-bridge'],check=False).returncode==0
  try:
   if scheduled and (not updater.automatic() or updater.playback_busy()):raise updater.DeferredUpdate('Atualização adiada até uma pausa na reprodução.')
  except updater.DeferredUpdate:
@@ -886,6 +892,7 @@ def main():
     set_mixer_policy(request['device'],request['policy'])
    elif a.command=='volume':set_volume(a.value)
    elif a.command=='mute':set_mute(a.value=='1')
+   elif a.command=='daemon':b.keep_trying(daemon,recover)
    else:globals()[a.command]()
   print('Concluído.')
  except updater.DeferredUpdate as e:print(str(e));sys.exit(75)

@@ -246,6 +246,7 @@ class NativeDaemonVolumeTests(unittest.TestCase):
         with mock.patch.object(native, 'PulseEvents', return_value=mock.Mock(poll=mock.Mock(return_value=None))), \
                 mock.patch.object(native, 'settings', return_value=self.config), \
                 mock.patch.object(native, 'recover'), \
+                mock.patch.object(native.support_log, 'audio', return_value=''), \
                 mock.patch.object(native, 'nodes', side_effect=fake_nodes), \
                 mock.patch.object(native.b, 'sinks', side_effect=lambda: items.copy()), \
                 mock.patch.object(native.b, 'run', side_effect=fake_run), \

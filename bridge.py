@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Open Audio Bridge desktop lifecycle and PipeWire graph. No root required."""
 from pathlib import Path
-import argparse,base64,fcntl,json,math,os,shutil,signal,subprocess,sys,time,tempfile
-VERSION='1.2.3'
+import argparse,base64,fcntl,json,math,os,re,shutil,signal,subprocess,sys,time,tempfile
+VERSION='1.2.4'
 MAX_VOLUME=150
 ROOT=Path(__file__).resolve().parent
 HOME_DIR=Path.home()
@@ -139,6 +139,46 @@ def sink_by_name(name):return next((s for s in sinks() if s['name']==name),None)
 def percent_of(s):
  return min(float(MAX_VOLUME),max(0.,max((v['value']/65536*100 for v in s.get('volume',{}).values()),default=0)))
 def default_sink():return run(['pactl','get-default-sink']).stdout.strip()
+def configured_default(kind):
+ """Nome escolhido no sistema, mesmo desconectado; get-default-* pode ser só a saída provisória."""
+ try:value=run(['pw-metadata','0','default.configured.audio.'+kind],check=False,timeout=3).stdout
+ except BridgeError:return None
+ found=re.search(r"value:'(\{.*\})'",value or '')
+ try:return json.loads(found.group(1)).get('name') if found else None
+ except (ValueError,AttributeError):return None
+def start_service():
+ """Religa um serviço parado ou que está esperando a próxima tentativa."""
+ active=run(['systemctl','--user','is-active','open-audio-bridge'],check=False).returncode==0
+ if active and not (STATE/'retry.json').exists():return
+ import support_log
+ support_log.event('ligando o serviço agora')
+ run(['systemctl','--user','restart','open-audio-bridge'],timeout=20)
+def retry_delay(attempt):
+ """Segundos até a próxima tentativa: 2 nas dez primeiras, depois dobra até 2 minutos."""
+ return min(120,2*2**max(0,attempt-10))
+def keep_trying(process,recover):
+ """Insiste sem limite depois de uma falha. Nas pausas o áudio comum fica livre e o serviço pode ser encerrado."""
+ import support_log
+ waiting=STATE/'retry.json';attempt=0
+ while True:
+  waiting.unlink(missing_ok=True);started=time.monotonic()
+  try:return process()
+  except Exception as error:
+   for number in (signal.SIGTERM,signal.SIGINT):signal.signal(number,lambda *_:sys.exit(0))
+   attempt=1 if time.monotonic()-started>120 else attempt+1;delay=retry_delay(attempt)
+   support_log.event(f'falha {attempt}: {error}; nova tentativa em {delay} s; {support_log.audio()}')
+   print(f'ERRO: {error}. Nova tentativa em {delay} s.',file=sys.stderr,flush=True)
+   try:
+    save(waiting,{'attempt':attempt,'delay':delay})
+    try:recover()
+    except (BridgeError,ValueError,OSError):pass
+    time.sleep(delay)
+   finally:waiting.unlink(missing_ok=True)
+def chosen_sink():return configured_default('sink') or default_sink()
+def choose_sink(name):
+ """Escolhe uma saída, inclusive uma que ainda não voltou a aparecer."""
+ if sink_by_name(name):run(['pactl','set-default-sink',name])
+ else:run(['pw-metadata','0','default.configured.audio.sink',json.dumps({'name':name}),'Spa:String:JSON'],check=False,timeout=3)
 def raw_volume_args(percent,balance=(1.,)):
  # Old pactl interprets a decimal percentage (e.g. 42.00000%) as dB.
  # Pulse's absolute integer scale is unambiguous on every supported client.
@@ -497,6 +537,9 @@ if __name__=='__main__':
    line_monitor.main(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else None);sys.exit(0)
   if len(sys.argv)>1 and sys.argv[1]=='diagnose':
    print(json.dumps({'routing':backend_mode()},ensure_ascii=False));sys.exit(0)
+  if len(sys.argv)>2 and sys.argv[1]=='save-log':
+   import support_log
+   support_log.save(sys.argv[2]);sys.exit(0)
   if choose_backend(sys.argv[1] if len(sys.argv)>1 else '')=='legacy':
    import legacy
    legacy.main()

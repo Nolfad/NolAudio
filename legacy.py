@@ -17,12 +17,14 @@ import time
 
 import bridge as b
 import sound
+import support_log
 import updater
 
 OWNED = b.STATE / 'legacy-owned.json'
 READY = b.STATE / 'ready.json'
 LAST = b.STATE / 'last-volume.json'
 LAST_TARGET = b.STATE / 'legacy-target.json'
+CHOICE = b.STATE / 'legacy-choice.json'
 TARGET_LEVELS = b.STATE / 'legacy-device-volumes.json'
 DISABLED_LEVEL = b.STATE / 'legacy-disabled-level.json'
 UNIT = 'open-audio-bridge'
@@ -33,19 +35,37 @@ def settings():
     return b.read(b.SETTINGS, {})
 
 
-def target_for(config, physical, default, remembered=None):
+def target_for(config, physical, *preferred):
     """Use a real stereo output, not the virtual default that we own."""
     names = [x['name'] for x in physical]
     target = config.get('target', 'default')
     if target != 'default':
         return target if target in names else None
-    return next((x for x in (default, remembered, *names) if x in names), None)
+    return next((x for x in (*preferred, *names) if x in names), None)
 
 
 def current_target(config=None):
     config = settings() if config is None else config
-    return target_for(config, b.physical_sinks(), b.default_sink(),
+    return target_for(config, b.physical_sinks(), chosen_output(), b.default_sink(),
                       b.read(LAST_TARGET, {}).get('target'))
+
+
+def chosen_output():
+    """Saída real escolhida pela pessoa, mesmo desconectada.
+
+    Um monitor pode aparecer só alguns segundos depois de ligar o computador.
+    A saída usada até lá é provisória e não pode tomar o lugar da escolhida.
+    """
+    configured = b.configured_default('sink')
+    if configured and configured != b.SINK:
+        remember_choice(configured)
+        return configured
+    return b.read(CHOICE, {}).get('target')
+
+
+def remember_choice(target):
+    if b.read(CHOICE, {}).get('target') != target:
+        b.save(CHOICE, {'target': target})
 
 
 def graph(lib, curve='boost', sound_config=None):
@@ -224,11 +244,12 @@ def recover():
     if b.sink_by_name(b.SINK):
         b.run(['pactl', 'set-sink-mute', b.SINK, '1'], check=False)
     pending = restore_devices(record)
-    target = target_for({'target': 'default'}, physical, default,
-                        record.get('default'))
+    chosen = chosen_output()
+    target = target_for({'target': 'default'}, physical, default, chosen,
+                        b.read(LAST_TARGET, {}).get('target'), record.get('default'))
     if target:
         if default == b.SINK:
-            b.run(['pactl', 'set-default-sink', target])
+            b.choose_sink(chosen or target)
         b.move_streams(b.SINK, target)
     if pending:
         b.save(OWNED, dict(record, devices=pending))
@@ -357,8 +378,8 @@ def enable():
 
 
 def resume():
-    if b.BASELINE.exists() and settings().get('enabled') and not _running():
-        enable()
+    if b.BASELINE.exists() and settings().get('enabled'):
+        b.start_service()
 
 
 def suspend():
@@ -484,6 +505,7 @@ def daemon():
         stopping = True
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    support_log.event(f'NolAudio {b.VERSION} iniciou no modo compatibilidade; {support_log.audio()}')
     recover()
     try:
         while not stopping:
@@ -493,9 +515,12 @@ def daemon():
             target = current_target(config)
             if not target:
                 b.save(READY, {'ready': True, 'connected': False, 'pid': os.getpid(), 'target': None})
+                support_log.event(f"esperando a saída {config.get('target', 'default')}; {support_log.audio()}")
                 recover_absent_devices(None)
                 time.sleep(.5)
                 continue
+            follows_system = config.get('target', 'default') == 'default'
+            chosen = chosen_output() if follows_system else target
             child = None
             active = False
             try:
@@ -515,6 +540,7 @@ def daemon():
                 b.save(LAST, value)
                 b.save(LAST_TARGET, {'target': target})
                 b.save(READY, {'ready': True, 'connected': True, 'pid': os.getpid(), 'target': target})
+                support_log.event(f'processando: {target}; {support_log.audio()}')
                 while not stopping:
                     if child.poll() is not None or not b.sink_by_name(b.SINK):
                         raise b.BridgeError('O processamento de áudio encerrou inesperadamente.')
@@ -526,14 +552,18 @@ def daemon():
                         # misdirected virtual default.
                         break
                     default = b.default_sink()
-                    if config.get('target', 'default') == 'default' and default != b.SINK:
+                    if follows_system and default != b.SINK:
                         # An explicit choice of a new real default changes the
                         # physical destination. Rebuild our graph, not the server.
+                        chosen = chosen_output()
                         if default != target and any(s['name'] == default for s in b.physical_sinks()):
                             break
                         if default == target:
                             b.run(['pactl', 'set-default-sink', b.SINK])
                             b.move_streams(target, b.SINK)
+                    if chosen and chosen != target and any(s['name'] == chosen for s in b.physical_sinks()):
+                        # A saída escolhida voltou: sai da provisória.
+                        break
                     observe_virtual(target)
                     recover_absent_devices(target)
                     time.sleep(.4)
@@ -710,7 +740,7 @@ def uninstall():
     b.run(['systemctl', '--user', 'reset-failed', UNIT], check=False)
     if b.APP.exists():
         shutil.rmtree(b.APP)
-    for path in (b.SETTINGS, LAST, LAST_TARGET, TARGET_LEVELS, DISABLED_LEVEL, OWNED, READY, updater.STATUS):
+    for path in (b.SETTINGS, CHOICE, LAST, LAST_TARGET, TARGET_LEVELS, DISABLED_LEVEL, OWNED, READY, updater.STATUS):
         path.unlink(missing_ok=True)
     b.BASELINE.rename(b.BASELINE.with_name('legacy-uninstalled-' + str(time.time_ns()) + '.json'))
 
@@ -736,8 +766,11 @@ def main():
             function(args.value == '1')
             print('Concluído.')
             return
-        if args.command in ('daemon', 'recover'):
-            globals()[args.command]()
+        if args.command == 'daemon':
+            b.keep_trying(daemon, recover)
+            return
+        if args.command == 'recover':
+            recover()
             return
         b.STATE.mkdir(parents=True, exist_ok=True)
         # Shared advisory lock with native installer and updater protects a
@@ -776,6 +809,7 @@ def main():
         print(str(error))
         sys.exit(75)
     except (b.BridgeError, ValueError, OSError) as error:
+        support_log.event(f'erro em {args.command}: {error}; {support_log.audio()}')
         print('ERRO: ' + str(error), file=sys.stderr)
         sys.exit(1)
 

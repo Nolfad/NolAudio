@@ -86,7 +86,7 @@ class LegacyRoutingTests(unittest.TestCase):
     def test_new_target_starts_conservatively_and_remembers_own_level(self):
         with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
             path=Path(temp)
-            for name in ('LAST','LAST_TARGET','TARGET_LEVELS'):
+            for name in ('CHOICE','LAST','LAST_TARGET','TARGET_LEVELS'):
                 stack.enter_context(patch.object(legacy,name,path/name))
             b.save(legacy.LAST_TARGET,{'target':'alsa_output.a'})
             b.save(legacy.LAST,{'volume':125,'mute':False,'balance':[1,1]})
@@ -136,7 +136,7 @@ class LegacyRoutingTests(unittest.TestCase):
             b.save(owned, {'default':'alsa_output.a','devices':{'alsa_output.a':{'mute':False}}})
             physical = sink()
             order=[]
-            with patch.object(legacy,'OWNED',owned), patch.object(b,'physical_sinks',return_value=[physical]), patch.object(b,'default_sink',return_value=b.SINK), patch.object(b,'sink_by_name',side_effect=lambda name: physical if name=='alsa_output.a' else sink(b.SINK)), patch.object(b,'run',side_effect=lambda args,*a,**kw:order.append(args) or Mock(returncode=0)), patch.object(b,'move_streams',side_effect=lambda *a:order.append(['move',*a])):
+            with patch.object(legacy,'OWNED',owned), patch.object(legacy,'chosen_output',return_value=None), patch.object(b,'physical_sinks',return_value=[physical]), patch.object(b,'default_sink',return_value=b.SINK), patch.object(b,'sink_by_name',side_effect=lambda name: physical if name=='alsa_output.a' else sink(b.SINK)), patch.object(b,'run',side_effect=lambda args,*a,**kw:order.append(args) or Mock(returncode=0)), patch.object(b,'move_streams',side_effect=lambda *a:order.append(['move',*a])):
                 legacy.recover()
             self.assertFalse(owned.exists())
             level_at = next(i for i,v in enumerate(order) if v==['pactl','set-sink-mute','alsa_output.a','0'])
@@ -149,7 +149,7 @@ class LegacyRoutingTests(unittest.TestCase):
             owned = Path(temp)/'owned.json'
             data={'default':'alsa_output.a','devices':{'alsa_output.a':{'volume':[20000,15000],'mute':False}}}
             b.save(owned,data)
-            with patch.object(legacy,'OWNED',owned), patch.object(b,'physical_sinks',return_value=[]), patch.object(b,'default_sink',return_value=b.SINK), patch.object(b,'sink_by_name',return_value=None), patch.object(b,'run'):
+            with patch.object(legacy,'OWNED',owned), patch.object(legacy,'chosen_output',return_value=None), patch.object(b,'physical_sinks',return_value=[]), patch.object(b,'default_sink',return_value=b.SINK), patch.object(b,'sink_by_name',return_value=None), patch.object(b,'run'):
                 legacy.recover()
             self.assertEqual(b.read(owned)['devices'],data['devices'])
 
@@ -172,7 +172,7 @@ class LegacyInstallTests(unittest.TestCase):
                           'DESKTOP':self.root/'desktop','AUTOSTART':self.root/'autostart',
                           'LEGACY':self.root/'rule'}.items():
             self.stack.enter_context(patch.object(b,key,value))
-        for name in ('LAST','LAST_TARGET','TARGET_LEVELS','DISABLED_LEVEL','OWNED','READY'):
+        for name in ('CHOICE','LAST','LAST_TARGET','TARGET_LEVELS','DISABLED_LEVEL','OWNED','READY'):
             self.stack.enter_context(patch.object(legacy,name,self.state/name))
         for name in ('SERVICE','TIMER','STATUS'):
             self.stack.enter_context(patch.object(legacy.updater,name,self.root/('updater-'+name)))
@@ -182,6 +182,7 @@ class LegacyInstallTests(unittest.TestCase):
         self.stack.enter_context(patch.object(b,'physical_sinks',return_value=[sink()]))
         self.stack.enter_context(patch.object(b,'sink_by_name',return_value=sink()))
         self.stack.enter_context(patch.object(b,'default_sink',return_value='alsa_output.a'))
+        self.stack.enter_context(patch.object(b,'configured_default',return_value=None))
         self.run=self.stack.enter_context(patch.object(b,'run',return_value=Mock(returncode=1)))
         self.running=self.stack.enter_context(patch.object(legacy,'_running',return_value=False))
         self.enable=self.stack.enter_context(patch.object(legacy,'enable'))

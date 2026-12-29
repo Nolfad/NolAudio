@@ -1,3 +1,9 @@
+# 1.2.4 — 28/12/2026
+
+- O processamento volta sozinho depois de ligar o computador, sem abrir a janela: se o som não estiver pronto, o serviço continua tentando sem limite, a cada 2 segundos nas dez primeiras vezes e depois com pausas que dobram até 2 minutos. Ele não é mais desligado quando a saída demora. Abrir a janela faz uma nova tentativa na hora.
+- A saída escolhida, como um HDMI, é lembrada enquanto está desconectada. Se ela demorar a aparecer, o som sai pela saída disponível e volta para a escolhida quando ela surgir, em vez de ficar na provisória. Reinícios do controle de áudio e atualizações do aplicativo também preservam essa escolha.
+- Novo botão **Salvar log** na aba Configurações: gera um arquivo de texto com as saídas, placas, versões, ajustes e o que o NolAudio fez desde que ligou. O nome da pessoa, o do computador e os endereços Bluetooth são retirados, e nada é enviado automaticamente.
+
 # 1.2.3 — 10/12/2026
 
 - Inclui as correções das versões locais 1.2.1 e 1.2.2: sincronização do nível físico dos fones USB com o volume do sistema, recuperação de níveis internos divergentes no receptor e política de compatibilidade de mixer por dispositivo.

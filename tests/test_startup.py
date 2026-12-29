@@ -40,10 +40,26 @@ class StartupTests(unittest.TestCase):
   enable.assert_called_once();self.assertFalse(native.settings()['autostart'])
  def test_manual_launch_resumes_only_previously_enabled_processing(self):
   self.save(autostart=False,enabled=True);self.running=False
-  with mock.patch.object(native,'enable') as enable:
-   native.resume();enable.assert_called_once();enable.reset_mock()
-   self.running=True;native.resume();enable.assert_not_called()
-   self.running=False;self.save(autostart=False,enabled=False);native.resume();enable.assert_not_called()
+  with mock.patch.object(native.b,'start_service') as start:
+   native.resume();start.assert_called_once();start.reset_mock()
+   self.save(autostart=False,enabled=False);native.resume();start.assert_not_called()
+ def test_resume_starts_a_service_that_is_stopped_or_waiting_to_retry(self):
+  calls=[]
+  def run(args,**kwargs):calls.append(args[2]);return mock.Mock(returncode=0 if active else 3)
+  for active,waiting,expected in ((True,False,['is-active']),(False,False,['is-active','restart']),(True,True,['is-active','restart'])):
+   calls.clear()
+   if waiting:(self.root/'retry.json').write_text('{}')
+   with mock.patch.object(native.b,'run',side_effect=run),mock.patch.object(native.b,'STATE',self.root):native.b.start_service()
+   self.assertEqual(calls,expected)
+ def test_failures_are_retried_forever_with_growing_pauses_up_to_two_minutes(self):
+  pauses=[];recovered=[]
+  def process():
+   if len(pauses)<18:raise native.b.BridgeError('som indisponível')
+   return 'ligado'
+  with mock.patch.object(native.b,'STATE',self.root),mock.patch.object(native.b.signal,'signal'),mock.patch.object(native.support_log,'audio',return_value=''),mock.patch.object(native.b.time,'sleep',side_effect=pauses.append):
+   self.assertEqual(native.b.keep_trying(process,lambda:recovered.append(1)),'ligado')
+  self.assertEqual(pauses,[2]*10+[4,8,16,32,64]+[120]*3)
+  self.assertEqual(len(recovered),18);self.assertFalse((self.root/'retry.json').exists())
  def test_audio_failure_still_reports_saved_startup_preference(self):
   self.save(autostart=False,enabled=True)
   with mock.patch.object(native.b,'sinks',side_effect=native.b.BridgeError('offline')):

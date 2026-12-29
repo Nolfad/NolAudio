@@ -46,7 +46,7 @@ def snapshot():
  """Capture stable target names before a necessary WirePlumber restart."""
  saved={'pid':_server_pid(),'defaults':{},'streams':{'sink':{},'source':{}}}
  for kind,(_,listing,_) in _KINDS.items():
-  saved['defaults'][kind]=_output(['pactl','get-default-'+kind]);devices=_devices(kind)
+  saved['defaults'][kind]=b.configured_default(kind) or _output(['pactl','get-default-'+kind]);devices=_devices(kind)
   for stream in _list(listing):
    serial=_identity(stream);target=devices.get(str(stream.get(kind)))
    if serial and target:saved['streams'][kind][serial]=target
