@@ -120,7 +120,7 @@ class LegacyRoutingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             owned = Path(temp)/'owned.json'
             physical = sink(mute=True)
-            with patch.object(legacy, 'OWNED', owned), patch.object(b,'default_sink',return_value='alsa_output.a'), patch.object(b,'sink_by_name',return_value=physical), patch.object(b,'set_virtual_volume'), patch.object(b,'move_streams'), patch.object(b,'run') as run:
+            with patch.object(legacy, 'chosen_output'), patch.object(legacy, 'OWNED', owned), patch.object(b,'default_sink',return_value='alsa_output.a'), patch.object(b,'sink_by_name',return_value=physical), patch.object(b,'set_virtual_volume'), patch.object(b,'move_streams'), patch.object(b,'run') as run:
                 def command(args,*a,**kw):
                     self.assertTrue(owned.exists())
                     self.assertNotEqual(args[:3],['pactl','set-sink-volume','alsa_output.a'])
@@ -129,6 +129,17 @@ class LegacyRoutingTests(unittest.TestCase):
                 legacy.activate(physical, {'volume':30,'balance':[1,.75],'mute':False})
                 self.assertEqual(b.read(owned)['devices'], {})
                 self.assertEqual(run.call_args.args[0],['pactl','set-sink-mute','alsa_output.a','1'])
+
+    def test_choice_comes_from_the_system_or_from_the_last_output_of_an_older_version(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(legacy,'CHOICE',Path(temp)/'choice'), patch.object(legacy,'LAST_TARGET',Path(temp)/'last'):
+            b.save(legacy.LAST_TARGET, {'target':'alsa_output.hdmi'})
+            with patch.object(b,'configured_default',return_value=b.SINK):
+                self.assertEqual(legacy.chosen_output(),'alsa_output.hdmi')
+                b.save(legacy.LAST_TARGET, {'target':'alsa_output.provisoria'})
+                self.assertEqual(legacy.chosen_output(),'alsa_output.hdmi')
+            with patch.object(b,'configured_default',return_value='alsa_output.nova'):
+                self.assertEqual(legacy.chosen_output(),'alsa_output.nova')
+            self.assertEqual(b.read(legacy.CHOICE)['target'],'alsa_output.nova')
 
     def test_recover_restores_transition_mute_before_moving_streams(self):
         with tempfile.TemporaryDirectory() as temp:

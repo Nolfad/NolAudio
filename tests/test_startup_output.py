@@ -70,6 +70,7 @@ class StartupOutput(unittest.TestCase):
         self.start_wireplumber()
         for output in outputs:
             self.connect(output)
+        self.wait(lambda: self.pactl('get-default-sink') not in ('', '@DEFAULT_SINK@'), 'o WirePlumber não escolheu uma saída')
 
     def start_wireplumber(self):
         """Só a política de saídas, sem procurar placas: um perfil na versão 0.5, uma cópia da configuração na 0.4."""
@@ -148,6 +149,7 @@ class StartupOutput(unittest.TestCase):
         # Escolher o computador de propósito vale do mesmo jeito.
         self.pactl('set-default-sink', COMPUTER)
         self.wait(lambda: self.played_on() == COMPUTER, 'a troca feita pela pessoa foi ignorada')
+        time.sleep(1.5)  # O WirePlumber só grava a escolha em disco depois de um segundo.
         self.shutdown()
         self.boot(COMPUTER)
         self.start_compatibility()

@@ -57,10 +57,11 @@ def chosen_output():
     A saída usada até lá é provisória e não pode tomar o lugar da escolhida.
     """
     configured = b.configured_default('sink')
-    if configured and configured != b.SINK:
-        remember_choice(configured)
-        return configured
-    return b.read(CHOICE, {}).get('target')
+    # Versões anteriores à 1.2.4 só guardavam a última saída usada.
+    target = configured if configured and configured != b.SINK else (b.read(CHOICE) or b.read(LAST_TARGET, {})).get('target')
+    if target:
+        remember_choice(target)
+    return target
 
 
 def remember_choice(target):
@@ -209,6 +210,7 @@ def activate(physical, value):
     b.set_virtual_volume(value['volume'], value.get('balance', [1., 1.]))
     # Physical volume is an independent hardware ceiling. Never raise it:
     # applications can bypass a virtual sink and a crash can reroute streams.
+    chosen_output()  # Guarda uma troca feita pela pessoa durante a ativação.
     b.run(['pactl', 'set-default-sink', b.SINK])
     b.move_streams(target, b.SINK)
     b.run(['pactl', 'set-sink-mute', b.SINK, '1' if value.get('mute') else '0'])
@@ -520,7 +522,6 @@ def daemon():
                 time.sleep(.5)
                 continue
             follows_system = config.get('target', 'default') == 'default'
-            chosen = chosen_output() if follows_system else target
             child = None
             active = False
             try:
@@ -537,6 +538,7 @@ def daemon():
                 value = levels_for(target, config, physical)
                 activate(physical, value)
                 active = True
+                chosen = chosen_output() if follows_system else target
                 b.save(LAST, value)
                 b.save(LAST_TARGET, {'target': target})
                 b.save(READY, {'ready': True, 'connected': True, 'pid': os.getpid(), 'target': target})

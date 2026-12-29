@@ -60,6 +60,12 @@ class StartupTests(unittest.TestCase):
    self.assertEqual(native.b.keep_trying(process,lambda:recovered.append(1)),'ligado')
   self.assertEqual(pauses,[2]*10+[4,8,16,32,64]+[120]*3)
   self.assertEqual(len(recovered),18);self.assertFalse((self.root/'retry.json').exists())
+ def test_choice_survives_disconnection_but_a_placeholder_is_never_chosen(self):
+  calls=[]
+  with mock.patch.object(native.b,'run',side_effect=lambda args,**kw:calls.append(args)),mock.patch.object(native.b,'sink_by_name',return_value=None):
+   native.b.choose_sink('@DEFAULT_SINK@');self.assertEqual(calls,[])
+   native.b.choose_sink('alsa_output.hdmi')
+  self.assertEqual(calls[0][:3],['pw-metadata','0','default.configured.audio.sink']);self.assertIn('alsa_output.hdmi',calls[0][3])
  def test_audio_failure_still_reports_saved_startup_preference(self):
   self.save(autostart=False,enabled=True)
   with mock.patch.object(native.b,'sinks',side_effect=native.b.BridgeError('offline')):

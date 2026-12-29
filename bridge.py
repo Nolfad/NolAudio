@@ -177,6 +177,7 @@ def keep_trying(process,recover):
 def chosen_sink():return configured_default('sink') or default_sink()
 def choose_sink(name):
  """Escolhe uma saída, inclusive uma que ainda não voltou a aparecer."""
+ if not name or name.startswith('@'):return # Sem saída nenhuma, o sistema devolve só o apelido @DEFAULT_SINK@.
  if sink_by_name(name):run(['pactl','set-default-sink',name])
  else:run(['pw-metadata','0','default.configured.audio.sink',json.dumps({'name':name}),'Spa:String:JSON'],check=False,timeout=3)
 def raw_volume_args(percent,balance=(1.,)):
