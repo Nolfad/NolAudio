@@ -487,6 +487,7 @@ def _launch(target, config):
     b.save(cfg, graph_config(b.APP/'lib', target, config.get('curve', 'boost'), config.get('sound')))
     env = dict(os.environ)
     env['LADSPA_PATH'] = str(b.APP/'lib') + ':' + env.get('LADSPA_PATH', '/usr/lib/ladspa:/usr/lib/x86_64-linux-gnu')
+    env['NOLAUDIO_MAX_BLOCK'] = str(b.MAX_BLOCK)
     return subprocess.Popen(['pipewire', '-c', str(cfg)], env=env)
 
 

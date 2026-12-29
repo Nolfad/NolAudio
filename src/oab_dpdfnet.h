@@ -6,8 +6,8 @@
 
 typedef struct oab_dpdfnet oab_dpdfnet;
 
-/* Called on initialization/control thread. NULL => unsupported rate/CPU or
- * allocation/worker failure; caller should preserve its regular processor. */
+/* Called on initialization/control thread. NULL => unsupported rate/CPU, a CPU
+ * too slow to run the model beside video, or allocation/worker failure; caller should preserve its regular processor. */
 oab_dpdfnet *oab_dpdfnet_create(unsigned long rate);
 
 /* Lifecycle calls are not concurrent with process(). A subsequent activate

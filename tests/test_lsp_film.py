@@ -200,6 +200,30 @@ class LspFilmTests(unittest.TestCase):
         self.assertLess(2*math.hypot(a,b)/len(span),10**(-1.2/20)+1e-3)
         self.assertEqual(l,r)
 
+    def test_deep_voice_is_not_distorted(self):
+        # Um ciclo de voz grave dura 8 a 13 ms. O ganho não pode acompanhar o ciclo, só a fala.
+        for pitch in (75, 90, 110, 140):
+            with self.subTest(pitch=pitch):
+                pulse = [0.]*RATE
+                for start in range(0, RATE, RATE//pitch):
+                    for i in range(min(RATE//400, RATE-start)):
+                        pulse[start+i] = math.sin(math.pi*i*400/RATE)
+                voice, state = [], [0.]*4
+                for x in pulse:
+                    for k, hz in enumerate((600, 1040)):
+                        r = math.exp(-math.pi*65/RATE)
+                        x += 2*r*math.cos(2*math.pi*hz/RATE)*state[2*k]-r*r*state[2*k+1]
+                        state[2*k+1], state[2*k] = state[2*k], x
+                    voice.append(x)
+                mean = sum(voice)/len(voice)
+                scale = .05/rms([x-mean for x in voice])
+                voice = [(x-mean)*scale for x in voice]
+                out, lag = self.render(voice)
+                clean, played = voice[RATE//2:RATE*3//4], out[0][RATE//2+lag:RATE*3//4+lag]
+                gain = sum(a*b for a, b in zip(clean, played))/sum(a*a for a in clean)
+                residue = rms([b-gain*a for a, b in zip(clean, played)])/rms(played)
+                self.assertLess(residue, .02, 'o ganho oscila dentro do ciclo da voz')
+
     @unittest.skipUnless(platform.machine()=='x86_64', 'upstream neural runtime requires x86-64')
     def test_actual_neural_and_lsp_chain_with_clocked_callbacks(self):
         # Compile the complete distribution chain against the exact vendor
@@ -211,7 +235,7 @@ class LspFilmTests(unittest.TestCase):
         subprocess.run(['bash',str(vendor/'build.sh'),str(archive)], check=True, capture_output=True)
         path=Path(self.temp.name)/'neural_film.so'
         subprocess.run(['gcc','-O2','-std=c11','-Wall','-Wextra','-Werror','-shared','-fPIC',
-                        f'-DNOLAUDIO_LSP_LIBRARY="{LSP.resolve()}"','-DOAB_HAVE_DPDFNET',
+                        f'-DNOLAUDIO_LSP_LIBRARY="{LSP.resolve()}"','-DOAB_HAVE_DPDFNET','-DHOP_BUDGET_MS=1e9',
                         '-I'+str(vendor/'include'),'-I'+str(vendor/'kissfft'),
                         str(ROOT/'src/oab_lsp_film.c'),str(ROOT/'src/oab_dpdfnet.c'),
                         str(archive),'-pthread','-lm','-ldl','-o',str(path)], check=True,
@@ -239,7 +263,7 @@ class LspFilmTests(unittest.TestCase):
             if pure_latency is None:
                 pure_latency=lat
             else:
-                self.assertEqual(lat-pure_latency,3840)
+                self.assertEqual(lat-pure_latency,5280)
         source,kind=speech_source()
         if kind!='Flite':
             return
@@ -257,7 +281,7 @@ class LspFilmTests(unittest.TestCase):
         scores=[]
         for dialogue in (False,True):
             out,lat=self.render(left,right,rate=rate,dialogue=dialogue,
-                                expected_engine=int(dialogue),blocks=(480,),paced=dialogue)
+                                expected_engine=int(dialogue),blocks=(1024,),paced=dialogue)
             lo=rate;hi=len(left)-lat
             clean=voice[lo:hi]
             mid=[(a+b)*.5 for a,b in zip(out[0][lo+lat:hi+lat],out[1][lo+lat:hi+lat])]

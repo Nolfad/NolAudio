@@ -1,3 +1,12 @@
+# 1.2.5 — 29/12/2026
+
+- Corrige a voz picotada, principalmente a grave, com **Nivelar volume automaticamente** ligado. O realce de diálogos sumia e voltava no meio das palavras quando o sistema entregava o som em blocos de 1024 amostras ou mais, que é o padrão; agora há folga para o maior bloco.
+- O nivelador não muda mais o volume dentro de cada ciclo da voz grave, o que deixava a fala áspera: a distorção medida em vozes de 75 a 140 Hz caiu de até 6,4% para menos de 0,5%, com a mesma resposta ao início das falas e dos efeitos.
+- Pesa menos no computador: ao iniciar, o NolAudio mede a velocidade da máquina e, se a rede neural gastar mais de 10% de um núcleo, usa o modo leve de realce, que também ficou cerca de 30% mais barato. A rede nunca mais tem prioridade sobre os outros programas.
+- Se o processamento atrasar, o realce sai de forma suave e só volta depois de um tempo sem falhas, em vez de ligar e desligar.
+- No modo compatível, o processamento passa a ter prioridade de áudio, para o som não falhar com o computador ocupado.
+- O log salvo informa o processador e o tipo de realce em uso.
+
 # 1.2.4 — 29/12/2026
 
 - O processamento volta sozinho depois de ligar o computador, sem abrir a janela: se o som não estiver pronto, o serviço continua tentando sem limite, a cada 2 segundos nas dez primeiras vezes e depois com pausas que dobram até 2 minutos. Ele não é mais desligado quando a saída demora. Abrir a janela faz uma nova tentativa na hora.

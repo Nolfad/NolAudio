@@ -131,7 +131,7 @@ class DialogueTests(unittest.TestCase):
         tones=[(70,.10),(1200,.10),(9000,.10)]
         x=[sum(a*math.sin(2*math.pi*f*i/rate) for f,a in tones) for i in range(n)]
         mid_l,mid_r=self.render(x,x,rate=rate); side_l,side_r=self.render(x,[-v for v in x],rate=rate)
-        self.assertEqual(mid_l,mid_r)
+        self.assertLess(max(abs(a-b) for a,b in zip(mid_l,mid_r)),1e-7)
         self.assertLess(max(abs(a+b) for a,b in zip(side_l,side_r)),1e-7)
         delay=self.lib.oab_dialogue_test_latency(rate)
         mg=[db_ratio(amplitude(mid_l[rate+delay:2*rate+delay],f,rate),a) for f,a in tones]

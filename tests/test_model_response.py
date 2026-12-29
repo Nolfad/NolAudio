@@ -85,7 +85,7 @@ class ModelResponseTests(unittest.TestCase):
                            capture_output=True,text=True,timeout=180)
         binary=Path(cls.temp.name)/'model_response.so'
         subprocess.run(['gcc','-O2','-std=c11','-Wall','-Wextra','-Werror','-shared','-fPIC',
-                        '-DNOLAUDIO_LSP_LIBRARY="'+str(LSP.resolve())+'"','-DOAB_HAVE_DPDFNET',
+                        '-DNOLAUDIO_LSP_LIBRARY="'+str(LSP.resolve())+'"','-DOAB_HAVE_DPDFNET','-DHOP_BUDGET_MS=1e9',
                         '-I'+str(ROOT/'vendor/dpdfnet/include'),
                         '-I'+str(ROOT/'vendor/dpdfnet/kissfft'),
                         str(ROOT/'src/oab_lsp_film.c'),str(ROOT/'src/oab_dpdfnet.c'),str(archive),
@@ -119,18 +119,18 @@ class ModelResponseTests(unittest.TestCase):
             if d.activate:
                 d.activate(handle)
             start=time.monotonic()
-            for at in range(0,n,480):
-                count=min(480,n-at)
+            for at in range(0,n,1024):
+                count=min(1024,n-at)
                 for i,c in enumerate(buffers):
                     d.connect_port(handle,i,ct.cast(ct.byref(c,at*ct.sizeof(ct.c_float)),ct.POINTER(ct.c_float)))
                 d.run(handle,count)
                 if focus:
-                    # Exactly one real 10 ms model hop per callback period.
+                    # O bloco padrão do PipeWire traz mais de dois quadros da rede de uma vez.
                     time.sleep(max(0.,start+(at+count)/MODEL_RATE-time.monotonic()))
             latency=round(controls[5].value)
             if focus:
                 self.assertGreater(latency,.095*MODEL_RATE)
-                self.assertLess(latency,.140*MODEL_RATE)
+                self.assertLess(latency,.145*MODEL_RATE)
             else:
                 self.assertGreater(latency,.020*MODEL_RATE)
                 self.assertLess(latency,.060*MODEL_RATE)

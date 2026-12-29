@@ -2,7 +2,7 @@
 """Open Audio Bridge desktop lifecycle and PipeWire graph. No root required."""
 from pathlib import Path
 import argparse,base64,fcntl,json,math,os,re,shutil,signal,subprocess,sys,time,tempfile
-VERSION='1.2.4'
+VERSION='1.2.5'
 MAX_VOLUME=150
 ROOT=Path(__file__).resolve().parent
 HOME_DIR=Path.home()
@@ -16,6 +16,8 @@ OLD_PACKAGE_DESKTOP=Path('/usr/share/applications/open-audio-bridge-installer.de
 AUTOSTART=HOME_DIR/'.config/autostart/open-audio-bridge.desktop'
 LEGACY=HOME_DIR/'.config/wireplumber/wireplumber.conf.d/92-open-audio-bridge.conf'
 SINK='oab_output'
+# Maior bloco de som do modo compatível. O realce de diálogos usa este limite para atrasar menos.
+MAX_BLOCK=1024
 class BridgeError(RuntimeError):pass
 
 def run(args,check=True,timeout=15):
@@ -114,10 +116,12 @@ def make_graph(lib,curve='boost',sound_config=None):
 def make_config(lib,target,curve,percent):
  validate_percent(percent)
  return {'context.properties':{'log.level':2},'context.spa-libs':{'audio.convert.*':'audioconvert/libspa-audioconvert','support.*':'support/libspa-support'},'context.modules':[
+ # Sem prioridade de áudio, o som falha quando o computador está ocupado.
+ {'name':'libpipewire-module-rt','flags':['ifexists','nofail']},
  {'name':'libpipewire-module-protocol-native'},{'name':'libpipewire-module-client-node'},{'name':'libpipewire-module-adapter'},
  {'name':'libpipewire-module-filter-chain','args':{'node.description':'Open Audio Bridge','audio.rate':48000,'audio.channels':2,'audio.position':['FL','FR'],'filter.graph':make_graph(lib,curve),
- 'capture.props':{'node.name':SINK,'node.description':'Open Audio Bridge','media.class':'Audio/Sink','node.virtual':True,'node.autoconnect':False,'priority.session':0},
- 'playback.props':{'node.name':'oab_playback','node.description':'Open Audio Bridge — saída','target.object':target,'node.autoconnect':True,'node.dont-fallback':True,'node.linger':True,'node.passive':True,'stream.dont-remix':True}}}]}
+ 'capture.props':{'node.name':SINK,'node.latency':f'{MAX_BLOCK}/48000','node.description':'Open Audio Bridge','media.class':'Audio/Sink','node.virtual':True,'node.autoconnect':False,'priority.session':0},
+ 'playback.props':{'node.name':'oab_playback','node.latency':f'{MAX_BLOCK}/48000','node.description':'Open Audio Bridge — saída','target.object':target,'node.autoconnect':True,'node.dont-fallback':True,'node.linger':True,'node.passive':True,'stream.dont-remix':True}}}]}
 
 def sinks():return json.loads(run(['pactl','-f','json','list','sinks']).stdout)
 def playback_present(sink):

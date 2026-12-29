@@ -49,7 +49,9 @@ class BackendTests(unittest.TestCase):
   self.assertEqual(g['nodes'][0]['label'],'oab_clean_gain')
  def test_output_cannot_fallback_or_amplify_again(self):
   c=bridge.make_config(Path('/tmp/plugins'),'alsa_output.example','boost',40)
+  self.assertEqual(c['context.modules'][0]['name'],'libpipewire-module-rt','o processamento precisa de prioridade de áudio')
   a=c['context.modules'][-1]['args'];p=a['playback.props']
+  for side in ('capture.props','playback.props'):self.assertEqual(a[side]['node.latency'],f'{bridge.MAX_BLOCK}/48000')
   self.assertTrue(p['node.dont-fallback']);self.assertTrue(p['node.linger']);self.assertEqual(p['target.object'],'alsa_output.example');self.assertTrue(p['stream.dont-remix'])
  def test_volume_rejects_nonfinite(self):
   for v in [float('nan'),float('inf'),-1,151]:

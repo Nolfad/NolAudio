@@ -21,7 +21,7 @@ PLUGINS.update({s:b.HOME_DIR/f'.ladspa/liboab_native_06_{s}.so' for s in ['clean
 # PipeWire may retain loaded LADSPA handles. Never reuse the old cinematic
 # library path: the integrated dynamics uses a new clean descriptor.
 PLUGINS.update({s:b.HOME_DIR/f'.ladspa/liboab_native_112_{s}.so' for s in ['clean','music']})
-PLUGINS['film']=b.HOME_DIR/'.ladspa/liboab_native_113_film.so'
+PLUGINS['film']=b.HOME_DIR/'.ladspa/liboab_native_125_film.so'
 MARKER='# Managed by Open Audio Bridge native'
 ACP_PATHS=Path(os.environ.get('XDG_CONFIG_HOME',str(b.HOME_DIR/'.config')))/'alsa-card-profile/mixer/paths'
 ACP_STOCK_PATHS=Path('/usr/share/alsa-card-profile/mixer/paths')

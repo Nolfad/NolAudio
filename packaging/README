@@ -45,4 +45,4 @@ Licença MIT; veja copyright e LICENSE nas fontes incluídas.
 
 O motor de filmes usa a biblioteca LADSPA oficial do LSP. O modelo DPDFNet
 Apache-2.0 está incluído nas fontes e é compilado localmente em x86-64, sem
-download externo; CPUs incompatíveis ou outras taxas usam o foco espectral.
+download externo; CPUs incompatíveis ou lentas e outras taxas usam o foco espectral.

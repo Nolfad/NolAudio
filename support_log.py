@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import sys
 
 import bridge as b
 
@@ -68,14 +69,22 @@ def save(path):
 def _system():
     release = _tail(Path('/etc/os-release'))
     name = re.search(r'^PRETTY_NAME="?([^"\n]*)', release, re.M)
+    processor = re.search(r'^model name\s*: (.*)', _tail(Path('/proc/cpuinfo')), re.M)
     lines = {
         'Sistema': name.group(1) if name else '?', 'Kernel': platform.release(),
         'Computador': _tail(Path('/sys/class/dmi/id/product_name')).strip(),
+        'Processador': f"{processor.group(1) if processor else '?'} ({os.cpu_count()} núcleos lógicos)",
+        'Realce de diálogos neste computador': _dialogue_engine(),
         'Área de trabalho': f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} ({os.environ.get('XDG_SESSION_TYPE', '?')})",
         'Ligado em': _output('uptime', '-s'), 'PipeWire': _output('pipewire', '--version').replace('\n', ' '),
         'WirePlumber': _output('wireplumber', '--version').replace('\n', ' '),
     }
     return '\n'.join(f'{key}: {value}' for key, value in lines.items())
+
+
+def _dialogue_engine():
+    code = 'import ctypes,sys;print({1:"rede neural",0:"modo leve"}.get(ctypes.CDLL(sys.argv[1]).oab_lsp_film_engine(),"não abriu"))'
+    return _output(sys.executable, '-c', code, str(b.APP / 'lib/liboab_lsp_film.so'))
 
 
 def _sink(sink):

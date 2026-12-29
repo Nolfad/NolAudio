@@ -39,6 +39,8 @@ typedef struct {
     float *audio[6];
     unsigned long audio_index[6], audio_count;
 } Upstream;
+/* Média móvel da potência. */
+typedef struct { double *ring,sum; unsigned long size,at; } Average;
 typedef struct {
     LADSPA_Data *port[PORTS];
     void *library;
@@ -46,6 +48,7 @@ typedef struct {
     float in[2][BLOCK], side[BLOCK], middle[2][BLOCK], out[2][BLOCK];
     unsigned long rate, latency;
     unsigned long dp_outgain, dp_gain[3], lim_threshold;
+    Average power[2];
     double balance[2], balance_step, volume_current;
     int volume_initialized;
     OabDialogue *dialogue;
@@ -58,6 +61,33 @@ static double bounded(double value, double low, double high, double invalid) {
     return isfinite(value) ? fmin(high,fmax(low,value)) : invalid;
 }
 static double db_gain(double db) { return pow(10.,db/20.); }
+static double average(Average *a,double value) {
+    a->sum+=value-a->ring[a->at];a->ring[a->at]=value;
+    if(++a->at==a->size)a->at=0;
+    return fmax(0.,a->sum/a->size);
+}
+/* Nível do som para o nivelador. Um ciclo de voz grave dura até 13 ms: uma
+ * média mais curta sobe e desce dentro do ciclo, o ganho vai junto e a voz sai
+ * áspera. Duas médias de tamanhos diferentes apagam o ciclo e, ao contrário de
+ * uma queda exponencial, esquecem a cena anterior por completo em 22 ms. */
+static float level(Film *p,double left,double right) {
+    return (float)sqrt(average(&p->power[1],average(&p->power[0],.5*(left*left+right*right))));
+}
+static int create_level(Film *p) {
+    const double seconds[]={.013,.009};
+    for(unsigned i=0;i<2;++i) {
+        p->power[i].size=(unsigned long)(seconds[i]*p->rate);
+        p->power[i].ring=calloc(p->power[i].size,sizeof(double));
+        if(!p->power[i].ring)return 0;
+    }
+    return 1;
+}
+static void reset_level(Film *p) {
+    for(unsigned i=0;i<2;++i) {
+        memset(p->power[i].ring,0,p->power[i].size*sizeof(double));
+        p->power[i].sum=0.;p->power[i].at=0;
+    }
+}
 
 /* LADSPA default hints are an ABI convention shared by old and new LSP
  * binaries; never assume a specific port number or a missing control=zero. */
@@ -160,15 +190,16 @@ static int prepare_module(Upstream *u,const LADSPA_Descriptor *d,unsigned long r
 }
 static int configure_modules(Film *p) {
     Upstream *dp=&p->dp,*lim=&p->lim;
-    /* External sidechain receives the stereo magnitude, so a loud
-     * out-of-phase or panned effect cannot disappear in a mono sum. LSP
-     * performs the RMS detection, attack/release, curve, and lookahead. */
+    /* External sidechain receives the stereo level, so a loud out-of-phase
+     * or panned effect cannot disappear in a mono sum. level() already
+     * averages it (hence peak mode); LSP performs the attack/release,
+     * curve, and lookahead. */
     const struct {const char *name;float value;} dp_controls[]={
         {"Bypass",0},{"Input gain (G)",1},{"Output gain (G)",1},
-        {"Sidechain type",2},{"Sidechain mode",1},{"Sidechain lookahead (ms)",20},
+        {"Sidechain type",2},{"Sidechain mode",0},{"Sidechain lookahead (ms)",20},
         {"Sidechain source",0},{"Sidechain reactivity (ms)",5},{"Sidechain preamp (G)",1},
         {"Sidechain listen",0},{"High-pass filter mode",0},{"Low-pass filter mode",0},
-        {"Attack time default (ms)",5},{"Release time default (ms)",12},
+        {"Attack time default (ms)",3},{"Release time default (ms)",5},
         {"Low-level ratio",1},{"High-level ratio",4},{"Overall makeup gain (G)",1},
         {"Dry gain (G)",0},{"Wet gain (G)",1}
     };
@@ -286,6 +317,7 @@ static int measure_latency(Film *p) {
 static void cleanup(LADSPA_Handle handle) {
     Film *p=handle;if(!p)return;
     free_module(&p->dp);free_module(&p->lim);oab_dialogue_free(p->dialogue);
+    for(unsigned i=0;i<2;++i)free(p->power[i].ring);
 #ifdef OAB_HAVE_DPDFNET
     oab_dpdfnet_free(p->model);
 #endif
@@ -296,6 +328,7 @@ static LADSPA_Handle create(const LADSPA_Descriptor *d,unsigned long rate) {
     if (!d||rate<8000||rate>768000) return NULL;
     Film *p=calloc(1,sizeof(*p));if(!p)return NULL;
     p->rate=rate;p->balance_step=1.-exp(-1./(.010*rate));
+    if(!create_level(p)){cleanup(p);return NULL;}
     if(d->UniqueID==DIALOGUE_ID) {
 #ifdef OAB_HAVE_DPDFNET
         p->model=oab_dpdfnet_create(rate);
@@ -332,6 +365,7 @@ static void connect(LADSPA_Handle handle,unsigned long port,LADSPA_Data *data) {
 static void activate(LADSPA_Handle handle) {
     Film *p=handle;if(!p)return;
     p->balance[0]=p->balance[1]=0.;p->volume_initialized=0;
+    reset_level(p);
     if(p->dialogue)oab_dialogue_activate(p->dialogue);
 #ifdef OAB_HAVE_DPDFNET
     if(p->model)oab_dpdfnet_activate(p->model);
@@ -377,7 +411,7 @@ static void process(LADSPA_Handle handle,unsigned long count) {
 #endif
             if(p->dialogue)oab_dialogue_process(p->dialogue,l,r,&l,&r);
             p->in[0][i]=l;p->in[1][i]=r;
-            p->side[i]=(float)sqrt(.5*((double)l*l+(double)r*r));
+            p->side[i]=level(p,l,r);
         }
         run_modules(p,n);
         for(unsigned long i=0;i<n;++i){
@@ -416,6 +450,13 @@ int oab_lsp_film_probe(void) {
     LADSPA_Handle a=create(&film_descriptor,48000),b=create(&dialogue_descriptor,48000);
     int result=a!=NULL&&b!=NULL;
     cleanup(a);cleanup(b);return result;
+}
+
+/* Diagnóstico para o log: 1 = rede neural, 0 = modo leve, -1 = não abriu. */
+int oab_lsp_film_engine(void) {
+    Film *p=create(&dialogue_descriptor,48000);
+    int engine=p?p->dialogue==NULL:-1;
+    cleanup(p);return engine;
 }
 
 /* Optional diagnostic for offline validation: 1=real neural model, 0=

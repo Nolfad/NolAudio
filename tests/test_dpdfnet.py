@@ -6,12 +6,16 @@ simulate a callback producer exceeding the worker's deadline.
 from array import array
 import ctypes as ct
 import math
+import os
 from pathlib import Path
 import platform
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
+
+import bridge
 
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR = ROOT / 'vendor/dpdfnet'
@@ -32,13 +36,18 @@ class DpdfnetAdapterTests(unittest.TestCase):
         archive = build / 'libdpdfnet.a'
         subprocess.run(['bash', str(VENDOR/'build.sh'), str(archive)],
                        check=True, capture_output=True)
-        lib = build/'adapter.so'
-        subprocess.run(['gcc', '-std=c11', '-O2', '-fPIC', '-shared',
-                        '-Wall', '-Wextra', '-Werror',
-                        '-I'+str(VENDOR/'include'), '-I'+str(VENDOR/'kissfft'),
-                        str(ROOT/'src/oab_dpdfnet.c'), str(archive), '-pthread',
-                        '-lm', '-o', str(lib)], check=True, capture_output=True)
-        cls.lib = ct.CDLL(str(lib))
+        def adapter(name, budget):
+            lib = build/name
+            subprocess.run(['gcc', '-std=c11', '-O2', '-fPIC', '-shared',
+                            '-Wall', '-Wextra', '-Werror', f'-DHOP_BUDGET_MS={budget}',
+                            '-I'+str(VENDOR/'include'), '-I'+str(VENDOR/'kissfft'),
+                            str(ROOT/'src/oab_dpdfnet.c'), str(archive), '-pthread',
+                            '-lm', '-o', str(lib)], check=True, capture_output=True)
+            return ct.CDLL(str(lib))
+        cls.slow = adapter('slow.so', '0.')
+        cls.slow.oab_dpdfnet_create.argtypes = [ct.c_ulong]
+        cls.slow.oab_dpdfnet_create.restype = ct.c_void_p
+        cls.lib = adapter('adapter.so', '1e9')
         cls.lib.dpdfnet_cpu_supported.restype = ct.c_int
         cls.lib.oab_dpdfnet_create.argtypes = [ct.c_ulong]
         cls.lib.oab_dpdfnet_create.restype = ct.c_void_p
@@ -62,7 +71,7 @@ class DpdfnetAdapterTests(unittest.TestCase):
         self.addCleanup(self.lib.oab_dpdfnet_free, ctx)
         return ctx
 
-    def render(self, ctx, left, right, paced=False):
+    def render(self, ctx, left, right, paced=False, block=HOP):
         out_l, out_r = array('f'), array('f')
         l, r = ct.c_float(), ct.c_float()
         lp, rp = ct.byref(l), ct.byref(r)
@@ -71,7 +80,7 @@ class DpdfnetAdapterTests(unittest.TestCase):
             self.lib.oab_dpdfnet_process(ctx, a, b, lp, rp)
             out_l.append(l.value)
             out_r.append(r.value)
-            if paced and not i%HOP:
+            if paced and not i%block:
                 time.sleep(max(0., start+i/RATE-time.monotonic()))
         return out_l, out_r
 
@@ -81,10 +90,37 @@ class DpdfnetAdapterTests(unittest.TestCase):
         self.assertEqual(self.render(None, [.125], [-.25]),
                          (array('f',[.125]), array('f',[-.25])))
 
+    def test_slow_computer_does_not_run_the_model(self):
+        self.assertFalse(self.slow.oab_dpdfnet_create(RATE))
+
+    def test_compatibility_block_limit_reduces_the_delay(self):
+        with mock.patch.dict(os.environ, NOLAUDIO_MAX_BLOCK=str(bridge.MAX_BLOCK)):
+            self.assertEqual(self.lib.oab_dpdfnet_latency(self.new()), 4320)
+
+    def test_voice_does_not_flicker_with_the_largest_audio_block(self):
+        # O PipeWire entrega até 2048 amostras de uma vez. Um quadro sem realce
+        # derruba a voz em 9 dB por 10 ms: é a fala picotada.
+        from test_film_scenarios import speech_source
+        speech, kind = speech_source()
+        if kind != 'Flite':
+            self.skipTest('Flite provides actual speech for model test')
+        voice = array('f', (x for sample in speech[:len(speech)*4//5] for x in (sample, sample)))
+        ctx = self.new()
+        delay = self.lib.oab_dpdfnet_latency(ctx)
+        out, _ = self.render(ctx, voice, voice, paced=True, block=2048)
+        dry = []
+        for at in range(RATE, len(voice)-delay-HOP, HOP):
+            frame = voice[at:at+HOP]
+            if rms(frame) > .02:
+                played = out[at+delay:at+delay+HOP]
+                dry.append(max(abs(a-b) for a, b in zip(frame, played)) < 1e-6)
+        self.assertGreater(len(dry), 50)
+        self.assertEqual(sum(dry), 0, 'o realce sumiu no meio da fala')
+
     def test_dry_stereo_remains_aligned_under_bursts_and_reactivation(self):
         ctx = self.new()
         delay = self.lib.oab_dpdfnet_latency(ctx)
-        self.assertEqual(delay, 3840)
+        self.assertEqual(delay, 5280)
         # Differential stereo has no center. Any output discontinuity or
         # drift is a defect, even if the model's worker misses a deadline.
         src = array('f',(.17*math.sin(i*.27)+.08*math.cos(i*.0107)

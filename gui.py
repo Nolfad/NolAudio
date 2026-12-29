@@ -299,7 +299,7 @@ class Window(W.QMainWindow):
   self.sound_state=sound.normalize();page=W.QWidget();self.eq_page=page;layout=W.QVBoxLayout(page);layout.setSpacing(16)
   self.eq_enabled=W.QCheckBox('Ativar equalizador de timbre');layout.addWidget(self.eq_enabled)
   self.leveling=W.QCheckBox('Nivelar volume automaticamente');self.leveling.setToolTip('Aumenta trechos baixos e reduz efeitos fortes. Funciona com qualquer preset, mesmo sem equalização. Ativo por padrão ao selecionar Filme.');layout.addWidget(self.leveling)
-  self.dialogue_focus=W.QCheckBox('Priorizar diálogos sobre a trilha estéreo');self.dialogue_focus.setToolTip('Usa DPDFNet para realçar a fala sobre a trilha, com preservação do estéreo original em 48 kHz e CPUs x86-64 AVX2/FMA. Em outros casos, usa o foco espectral compatível. Adiciona cerca de 80 ms de processamento neural; funciona junto ao nivelador.');layout.addWidget(self.dialogue_focus)
+  self.dialogue_focus=W.QCheckBox('Priorizar diálogos sobre a trilha estéreo');self.dialogue_focus.setToolTip('Realça a fala sobre a trilha e preserva o estéreo original. Usa a rede neural DPDFNet, que atrasa o som em cerca de 0,1 segundo; em computadores mais lentos, usa automaticamente um modo leve. Funciona junto ao nivelador.');layout.addWidget(self.dialogue_focus)
   row=W.QFormLayout();self.eq_preset=W.QComboBox()
   for key,(label,_) in sound.PRESETS.items():self.eq_preset.addItem(label,key)
   self.eq_preset.addItem('Personalizado','custom');row.addRow('Preset',self.eq_preset);layout.addLayout(row)

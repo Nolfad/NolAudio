@@ -26,7 +26,7 @@ typedef struct OabDialogue {
     unsigned long *reverse;
     double *window,*weight,*input_mid,*input_side,*output_mid,*output_side;
     double *mid_power,*side_power,*floor_power,*gain_mid,*gain_side;
-    OabDlgComplex *twiddle,*mid,*side;
+    OabDlgComplex *twiddle,*packed,*mid,*side;
     double activity,coherence_coeff,activity_attack,activity_release;
     double floor_attack,floor_release,mask_attack,mask_release,bin_scale;
 } OabDialogue;
@@ -45,7 +45,7 @@ static void oab_dialogue_free(OabDialogue *p) {
     free(p->reverse);free(p->window);free(p->weight);
     free(p->input_mid);free(p->input_side);free(p->output_mid);free(p->output_side);
     free(p->mid_power);free(p->side_power);free(p->floor_power);free(p->gain_mid);free(p->gain_side);
-    free(p->twiddle);free(p->mid);free(p->side);free(p);
+    free(p->twiddle);free(p->packed);free(p->mid);free(p->side);free(p);
 }
 static void oab_dialogue_activate(OabDialogue *p) {
     if (!p) return;
@@ -66,7 +66,7 @@ static OabDialogue *oab_dialogue_create(unsigned long rate) {
     OAB_DLG_ALLOC(input_mid,n);OAB_DLG_ALLOC(input_side,n);OAB_DLG_ALLOC(output_mid,n);OAB_DLG_ALLOC(output_side,n);
     OAB_DLG_ALLOC(mid_power,p->bins);OAB_DLG_ALLOC(side_power,p->bins);OAB_DLG_ALLOC(floor_power,p->bins);
     OAB_DLG_ALLOC(gain_mid,p->bins);OAB_DLG_ALLOC(gain_side,p->bins);OAB_DLG_ALLOC(twiddle,n/2);
-    OAB_DLG_ALLOC(mid,n);OAB_DLG_ALLOC(side,n);
+    OAB_DLG_ALLOC(packed,n);OAB_DLG_ALLOC(mid,p->bins);OAB_DLG_ALLOC(side,p->bins);
 #undef OAB_DLG_ALLOC
     for(unsigned long i=0;i<n;++i){
         p->window[i]=sqrt(.5-.5*cos(2.*OAB_DLG_PI*i/n));
@@ -153,25 +153,32 @@ static void oab_dlg_analyze(OabDialogue *p) {
         p->gain_mid[k]+=cm*(mid_target-p->gain_mid[k]);p->gain_side[k]+=cs*(side_target-p->gain_side[k]);
     }
 }
+/* Mid and side are real, so one complex transform carries both: mid in the
+ * real part and side in the imaginary part, split by conjugate symmetry. */
 static void oab_dlg_frame(OabDialogue *p,const OabDialogue *guide) {
     unsigned long n=p->n,mask=n-1;
     for(unsigned long i=0;i<n;++i){
         unsigned long index=(p->write+i)&mask;
-        p->mid[i]=(OabDlgComplex){p->input_mid[index]*p->window[i],0.};
-        p->side[i]=(OabDlgComplex){p->input_side[index]*p->window[i],0.};
+        p->packed[i]=(OabDlgComplex){p->input_mid[index]*p->window[i],p->input_side[index]*p->window[i]};
     }
-    oab_dlg_fft(p,p->mid,0);oab_dlg_fft(p,p->side,0);
+    oab_dlg_fft(p,p->packed,0);
+    for(unsigned long k=0;k<p->bins;++k){
+        OabDlgComplex a=p->packed[k],b=p->packed[(n-k)&mask];
+        p->mid[k]=(OabDlgComplex){.5*(a.re+b.re),.5*(a.im-b.im)};
+        p->side[k]=(OabDlgComplex){.5*(a.im+b.im),.5*(b.re-a.re)};
+    }
     if(!guide){oab_dlg_analyze(p);guide=p;}
-    for(unsigned long k=0;k<n;++k){
-        unsigned long bin=k<=n/2?k:n-k;
-        double gm=guide->gain_mid[bin],gs=guide->gain_side[bin];
-        p->mid[k].re*=gm;p->mid[k].im*=gm;p->side[k].re*=gs;p->side[k].im*=gs;
+    for(unsigned long k=0;k<p->bins;++k){
+        double gm=guide->gain_mid[k],gs=guide->gain_side[k];
+        OabDlgComplex m={p->mid[k].re*gm,p->mid[k].im*gm},s={p->side[k].re*gs,p->side[k].im*gs};
+        p->packed[k]=(OabDlgComplex){m.re-s.im,m.im+s.re};
+        p->packed[(n-k)&mask]=(OabDlgComplex){m.re+s.im,s.re-m.im};
     }
-    oab_dlg_fft(p,p->mid,1);oab_dlg_fft(p,p->side,1);
+    oab_dlg_fft(p,p->packed,1);
     for(unsigned long i=0;i<n;++i){
         unsigned long index=(p->write+i)&mask;
         double w=.5*p->window[i];
-        p->output_mid[index]+=p->mid[i].re*w;p->output_side[index]+=p->side[i].re*w;
+        p->output_mid[index]+=p->packed[i].re*w;p->output_side[index]+=p->packed[i].im*w;
     }
 }
 static float oab_dlg_finite(double sample){if(!isfinite(sample))return 0.f;return (float)fmin(fmax(-FLT_MAX,sample),FLT_MAX);}
