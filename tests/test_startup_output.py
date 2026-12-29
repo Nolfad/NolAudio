@@ -72,9 +72,19 @@ class StartupOutput(unittest.TestCase):
             self.connect(output)
 
     def start_wireplumber(self):
-        """Só a política de saídas, sem procurar placas: perfil na versão 0.5, arquivo próprio na 0.4."""
-        old = 'libwireplumber 0.4' in subprocess.run(['wireplumber', '--version'], env=self.env, capture_output=True, text=True).stdout
-        self.start('wireplumber', 'wireplumber', *(('-c', 'policy.conf') if old else ('-p', 'policy')))
+        """Só a política de saídas, sem procurar placas: um perfil na versão 0.5, uma cópia da configuração na 0.4."""
+        version = subprocess.run(['wireplumber', '--version'], env=self.env, capture_output=True, text=True).stdout
+        if 'libwireplumber 0.4' not in version:
+            self.start('wireplumber', 'wireplumber', '-p', 'policy')
+            return
+        config = self.home / 'wireplumber-0.4'
+        if not config.exists():
+            shutil.copytree('/usr/share/wireplumber', config)
+            main = config / 'wireplumber.conf'
+            main.write_text(main.read_text().replace('{ name = bluetooth.lua, type = config/lua }', ''))
+            (config / 'main.lua.d/90-enable-all.lua').write_text('load_module("metadata")\ndevice_defaults.enable()\n')
+            self.env.update(WIREPLUMBER_CONFIG_DIR=str(config), WIREPLUMBER_DATA_DIR=str(config))
+        self.start('wireplumber', 'wireplumber', '-c', str(config / 'wireplumber.conf'))
 
     def pactl(self, *args):
         return subprocess.run(['pactl', *args], env=self.env, capture_output=True, text=True, timeout=6).stdout.strip()
